@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  browserPopupRedirectResolver,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -25,6 +26,7 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  isSessionStorageAvailable,
   OperationType,
 } from '../firebase';
 import type {
@@ -500,8 +502,18 @@ export function useFinanceStore() {
     setAuthLoading(true);
     setAuthError(null);
     setAuthErrorCode(null);
+
+    if (!isSessionStorageAvailable()) {
+      setAuthErrorCode('auth/web-storage-unsupported');
+      setAuthError(
+        'O navegador bloqueou o sessionStorage necessário para o login com Google (comum no Safari do iPhone em Navegação Privada ou com bloqueio de cookies).',
+      );
+      setAuthLoading(false);
+      return;
+    }
+
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
       setLocalMode(false);
       try {
         window.localStorage.removeItem(LOCAL_MODE_KEY);
@@ -510,12 +522,23 @@ export function useFinanceStore() {
       }
     } catch (error) {
       const code = (error as { code?: string })?.code ?? '';
-      setAuthErrorCode(code || null);
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+      const isStorageIssue =
+        code === 'auth/web-storage-unsupported' ||
+        code === 'auth/missing-initial-state' ||
+        /sessionStorage|initial state/i.test(rawMessage);
+
+      setAuthErrorCode(isStorageIssue ? 'auth/web-storage-unsupported' : code || null);
+
+      if (isStorageIssue) {
+        setAuthError(
+          'O navegador bloqueou o sessionStorage durante o login com Google (comum no iPhone/Safari quando cookies ou rastreamento entre sites estão restritos).',
+        );
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');
       } else if (code === 'auth/popup-blocked') {
         setAuthError(
-          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site ou abra o app diretamente no Chrome/Safari e tente novamente.',
+          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site ou abra o app diretamente no Safari/Chrome e tente novamente.',
         );
       } else if (code === 'auth/unauthorized-domain') {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -524,7 +547,7 @@ export function useFinanceStore() {
         );
       } else if (code === 'auth/operation-not-supported-in-this-environment') {
         setAuthError(
-          'Este navegador interno não suporta login com Google. Toque no menu e escolha "Abrir no navegador" (Chrome ou Safari).',
+          'Este navegador interno não suporta login com Google. Toque no menu e escolha "Abrir no Safari" ou "Abrir no navegador".',
         );
       } else if (code === 'auth/network-request-failed') {
         setAuthError('Sem conexão com o Firebase. Verifique sua internet e tente novamente.');

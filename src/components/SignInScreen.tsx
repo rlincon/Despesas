@@ -147,6 +147,13 @@ export function SignInScreen({
                 </a>
               </div>
             )}
+            {authErrorCode === 'auth/web-storage-unsupported' && (
+              <ul className="space-y-1 border-t border-rose-200/70 dark:border-rose-500/20 pt-2.5 text-[11px] leading-relaxed list-disc pl-4">
+                <li>Abra o link direto no <strong>Safari</strong> ou <strong>Chrome</strong> em aba normal (evite Navegação Privada e o navegador interno do WhatsApp).</li>
+                <li>No iPhone: vá em <strong>Ajustes → Safari → Avançado</strong> e desative <strong>Bloquear todos os cookies</strong>.</li>
+                <li>Se continuar bloqueado, desative temporariamente <strong>Impedir rastreamento entre sites</strong> em <strong>Ajustes → Safari</strong> ou configure o domínio próprio no Firebase.</li>
+              </ul>
+            )}
           </div>
         )}
 
