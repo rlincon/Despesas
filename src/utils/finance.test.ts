@@ -1,0 +1,270 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeInvoiceMonth,
+  createCardPurchaseSeries,
+  createTransactionSeries,
+  getAccountBalances,
+  getCardInvoiceSummary,
+  getCardMetrics,
+  getCategoryBreakdown,
+  getDailyBalanceSeries,
+  getDueDateAlerts,
+  getFutureCommitments,
+  getMonthLedgerRows,
+  getMonthlyCashFlowSeries,
+} from './finance';
+import type { AppState, CreditCard } from '../types/finance';
+
+const nubankCard: CreditCard = {
+  id: 'card-nu',
+  name: 'Nubank Ultravioleta',
+  brand: 'Mastercard',
+  limit: 5000,
+  closingDay: 28,
+  dueDay: 5,
+  defaultAccountId: 'acc-itau',
+  color: '#6D28D9',
+};
+
+const itauCard: CreditCard = {
+  id: 'card-itau',
+  name: 'Itaú Platinum',
+  brand: 'Visa',
+  limit: 3000,
+  closingDay: 8,
+  dueDay: 15,
+  defaultAccountId: 'acc-itau',
+  color: '#0F766E',
+};
+
+function makeBaseState(): AppState {
+  return {
+    categories: [
+      { id: 'cat-moradia', name: 'Moradia', color: '#0F766E', budget: 2500, kind: 'expense' },
+      { id: 'cat-alimentacao', name: 'Alimentação', color: '#D97706', budget: 1200, kind: 'expense' },
+      { id: 'cat-educacao', name: 'Educação', color: '#2563EB', budget: 600, kind: 'expense' },
+      { id: 'cat-fatura', name: 'Fatura de Cartão', color: '#475569', budget: 0, kind: 'expense' },
+      { id: 'cat-salario', name: 'Salário', color: '#16A34A', budget: 0, kind: 'income' },
+    ],
+    accounts: [
+      { id: 'acc-itau', name: 'Conta Itaú', institution: 'Itaú', initialBalance: 2000, color: '#0F766E' },
+    ],
+    cards: [nubankCard, itauCard],
+    transactions: [],
+    cardPurchases: [],
+    paidInvoices: [],
+    alertSettings: { leadDays: 5, dismissedIds: [] },
+  };
+}
+
+test('createTransactionSeries splits installments across year boundary with exact centavo rounding', () => {
+  const entries = createTransactionSeries({
+    idPrefix: 'tx-curso',
+    kind: 'expense',
+    description: 'Curso Online',
+    amount: 1000,
+    date: '2026-11-30',
+    categoryId: 'cat-educacao',
+    accountId: 'acc-itau',
+    paid: true,
+    recurrenceMode: 'installment',
+    repeatCount: 3,
+    amountIsTotal: true,
+  });
+
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0].amount, 333.34);
+  assert.equal(entries[1].amount, 333.33);
+  assert.equal(entries[2].amount, 333.33);
+  assert.equal(entries[0].date, '2026-11-30');
+  assert.equal(entries[1].date, '2026-12-30');
+  assert.equal(entries[2].date, '2027-01-30');
+  assert.equal(entries[0].paid, true);
+  assert.equal(entries[1].paid, false);
+  assert.equal(entries[2].installmentNumber, 3);
+  assert.equal(entries[2].installmentTotal, 3);
+});
+
+test('computeInvoiceMonth respects card closingDay before and after dueDay', () => {
+  // Closing day 28, due day 5 (closes in previous month)
+  assert.equal(computeInvoiceMonth('2026-11-20', nubankCard), '2026-12');
+  assert.equal(computeInvoiceMonth('2026-11-28', nubankCard), '2027-01');
+
+  // Closing day 8, due day 15 (closes in same month)
+  assert.equal(computeInvoiceMonth('2026-12-05', itauCard), '2026-12');
+  assert.equal(computeInvoiceMonth('2026-12-09', itauCard), '2027-01');
+});
+
+test('credit card purchases reduce limit, generate monthly ledger invoice, and paying restores limit without double counting', () => {
+  const state = makeBaseState();
+  const purchases = createCardPurchaseSeries({
+    idPrefix: 'cp-note',
+    card: nubankCard,
+    description: 'Notebook',
+    amount: 1200,
+    purchaseDate: '2026-11-15',
+    categoryId: 'cat-educacao',
+    recurrenceMode: 'installment',
+    installments: 2,
+    amountIsTotal: true,
+  });
+  state.cardPurchases.push(...purchases);
+
+  // Before paying: full 1200 consumes limit
+  const metricsBefore = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsBefore.usedLimit, 1200);
+  assert.equal(metricsBefore.availableLimit, 3800);
+
+  // December invoice has 600 due on 2026-12-05
+  const decInvoice = getCardInvoiceSummary(nubankCard, '2026-12', state.cardPurchases, state.paidInvoices, '2026-12-02');
+  assert.equal(decInvoice.total, 600);
+  assert.equal(decInvoice.status, 'closed');
+  assert.equal(decInvoice.dueDate, '2026-12-05');
+
+  // Monthly ledger includes auto-generated pending invoice
+  const ledgerBefore = getMonthLedgerRows(state, '2026-12', '2026-12-02');
+  assert.equal(ledgerBefore.length, 1);
+  assert.equal(ledgerBefore[0].source, 'card_invoice');
+  assert.equal(ledgerBefore[0].amount, 600);
+
+  // Account balance: realized is still 2000, projected reserves 600 -> 1400
+  const accBefore = getAccountBalances(state.accounts[0], state, '2026-12', '2026-12-02');
+  assert.equal(accBefore.realizedBalance, 2000);
+  assert.equal(accBefore.projectedBalance, 1400);
+
+  // Pay December invoice
+  state.transactions.push({
+    id: 'tx-pay-nu-dec',
+    kind: 'invoice_payment',
+    description: 'Fatura Nubank Ultravioleta',
+    amount: 600,
+    date: '2026-12-05',
+    categoryId: 'cat-fatura',
+    accountId: 'acc-itau',
+    paid: true,
+    paidAt: '2026-12-02',
+    recurrenceMode: 'single',
+    linkedCardId: 'card-nu',
+    linkedInvoiceMonth: '2026-12',
+  });
+  state.paidInvoices.push({
+    id: 'pi-1',
+    cardId: 'card-nu',
+    invoiceMonth: '2026-12',
+    amount: 600,
+    paidAt: '2026-12-02',
+    accountId: 'acc-itau',
+    transactionId: 'tx-pay-nu-dec',
+  });
+
+  // After paying: used limit drops to 600 (Jan installment), available limit restored to 4400
+  const metricsAfter = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsAfter.usedLimit, 600);
+  assert.equal(metricsAfter.availableLimit, 4400);
+
+  // Ledger still has exactly 1 row (paid transaction, no duplicate auto-invoice)
+  const ledgerAfter = getMonthLedgerRows(state, '2026-12', '2026-12-02');
+  assert.equal(ledgerAfter.length, 1);
+  assert.equal(ledgerAfter[0].source, 'transaction');
+  assert.equal(ledgerAfter[0].paid, true);
+
+  // Account realized balance dropped to 1400 and matches projected balance
+  const accAfter = getAccountBalances(state.accounts[0], state, '2026-12', '2026-12-02');
+  assert.equal(accAfter.realizedBalance, 1400);
+  assert.equal(accAfter.projectedBalance, 1400);
+});
+
+test('getDueDateAlerts detects overdue bills, imminent card invoices, and insufficient checking balance', () => {
+  const state = makeBaseState();
+  state.accounts[0].initialBalance = 500;
+  state.transactions.push({
+    id: 'tx-overdue',
+    kind: 'expense',
+    description: 'Internet Fibra',
+    amount: 150,
+    date: '2026-12-01',
+    categoryId: 'cat-moradia',
+    accountId: 'acc-itau',
+    paid: false,
+    recurrenceMode: 'fixed',
+  });
+  state.cardPurchases.push({
+    id: 'cp-1',
+    cardId: 'card-nu',
+    description: 'Supermercado',
+    amount: 800,
+    totalPurchaseAmount: 800,
+    purchaseDate: '2026-11-20',
+    invoiceMonth: '2026-12',
+    categoryId: 'cat-alimentacao',
+    recurrenceMode: 'single',
+  });
+
+  const alerts = getDueDateAlerts(state, '2026-12-02');
+  assert.ok(alerts.some((a) => a.severity === 'overdue' && a.targetId === 'tx-overdue'));
+  assert.ok(alerts.some((a) => a.severity === 'soon' && a.actionType === 'pay_invoice'));
+  // 150 + 800 = 950 needed in 7 days vs 500 balance -> insufficient balance warning
+  assert.ok(alerts.some((a) => a.severity === 'warning' && a.actionType === 'view_account'));
+});
+
+test('cash flow, daily balance, category breakdown (competencia vs caixa), and future commitments compute accurately', () => {
+  const state = makeBaseState();
+  state.transactions.push(
+    {
+      id: 'tx-sal',
+      kind: 'income',
+      description: 'Salário',
+      amount: 5000,
+      date: '2026-12-05',
+      categoryId: 'cat-salario',
+      accountId: 'acc-itau',
+      paid: false,
+      recurrenceMode: 'fixed',
+    },
+    {
+      id: 'tx-rent',
+      kind: 'expense',
+      description: 'Aluguel',
+      amount: 1800,
+      date: '2026-12-10',
+      categoryId: 'cat-moradia',
+      accountId: 'acc-itau',
+      paid: false,
+      recurrenceMode: 'fixed',
+    },
+  );
+  state.cardPurchases.push({
+    id: 'cp-food',
+    cardId: 'card-nu',
+    description: 'Mercado Mensal',
+    amount: 700,
+    totalPurchaseAmount: 700,
+    purchaseDate: '2026-11-18',
+    invoiceMonth: '2026-12',
+    categoryId: 'cat-alimentacao',
+    recurrenceMode: 'single',
+  });
+
+  const cashFlow = getMonthlyCashFlowSeries(state, '2026-12', '2026-12-02', 0, 1);
+  assert.equal(cashFlow[0].incomes, 5000);
+  assert.equal(cashFlow[0].directExpenses, 1800);
+  assert.equal(cashFlow[0].cardInvoices, 700);
+  assert.equal(cashFlow[0].net, 2500);
+
+  const compCategories = getCategoryBreakdown(state, '2026-12', '2026-12-02', 'competencia');
+  assert.equal(compCategories.find((c) => c.categoryId === 'cat-alimentacao')?.amount, 700);
+  assert.equal(compCategories.find((c) => c.categoryId === 'cat-fatura'), undefined);
+
+  const caixaCategories = getCategoryBreakdown(state, '2026-12', '2026-12-02', 'caixa');
+  assert.equal(caixaCategories.find((c) => c.categoryId === 'cat-fatura')?.amount, 700);
+
+  const daily = getDailyBalanceSeries(state, '2026-12', '2026-12-02');
+  assert.equal(daily.length, 31);
+  // Initial 2000; day 5: +5000 -700 (Nu invoice due day 5) = 6300; day 10: -1800 = 4500
+  assert.equal(daily[4].balance, 6300);
+  assert.equal(daily[9].balance, 4500);
+
+  const commitments = getFutureCommitments(state, '2026-12', 2);
+  assert.equal(commitments[0].fixedBills, 1800);
+});

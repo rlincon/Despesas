@@ -1,0 +1,8 @@
+{
+  "name": "ClaraFluxo",
+  "description": "Controle simples de despesas mensais, parcelamentos, cartões de crédito, conciliação de contas correntes, relatórios visuais de fluxo de caixa e alertas inteligentes de vencimentos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
