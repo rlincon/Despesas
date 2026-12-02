@@ -2,20 +2,16 @@ import { useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { AppState, Category } from '../types/finance';
 import {
-  getCategoryBreakdown,
-  getDailyBalanceSeries,
-  getFutureCommitments,
+  getCategoryBarBreakdown,
   getMonthlyCashFlowSeries,
 } from '../utils/finance';
-import { formatBRL, formatMonthLong } from '../utils/format';
-import {
-  CategoryDonutChart,
-  DailyBalanceChart,
-  FutureCommitmentsChart,
-  MonthlyCashFlowChart,
-} from './charts/CashFlowCharts';
+import { addMonthsToMonthKey, formatBRL, formatMonthLong } from '../utils/format';
+import { CategoryBarChart, PeriodBarChart } from './charts/CashFlowCharts';
 
 const COLOR_SWATCHES = ['#10B981', '#0EA5E9', '#F59E0B', '#F43F5E', '#6366F1', '#A855F7', '#14B8A6', '#64748B'];
+
+type PeriodRange = 3 | 6 | 12;
+type CategoryScope = 'month' | 'period';
 
 interface ReportsViewProps {
   state: AppState;
@@ -32,299 +28,231 @@ export function ReportsView({
   referenceDate,
   onSelectMonth,
   onAddCategory,
-  onUpdateCategoryBudget,
 }: ReportsViewProps) {
-  const [breakdownMode, setBreakdownMode] = useState<'competencia' | 'caixa'>('competencia');
+  const [periodRange, setPeriodRange] = useState<PeriodRange>(6);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [categoryScope, setCategoryScope] = useState<CategoryScope>('month');
+
+  // Minimal category creation form
   const [newCatName, setNewCatName] = useState('');
-  const [newCatBudget, setNewCatBudget] = useState('0');
+  const [newCatKind, setNewCatKind] = useState<'expense' | 'income'>('expense');
   const [newCatColor, setNewCatColor] = useState(COLOR_SWATCHES[0]);
-  const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
 
-  const cashFlowSeries = useMemo(
-    () => getMonthlyCashFlowSeries(state, monthKey, referenceDate, 2, 3),
-    [state, monthKey, referenceDate],
-  );
-  const dailySeries = useMemo(
-    () => getDailyBalanceSeries(state, monthKey, referenceDate),
-    [state, monthKey, referenceDate],
-  );
-  const categoryBreakdown = useMemo(
-    () => getCategoryBreakdown(state, monthKey, referenceDate, breakdownMode),
-    [state, monthKey, referenceDate, breakdownMode],
-  );
-  const commitments = useMemo(
-    () => getFutureCommitments(state, monthKey, 6),
-    [state, monthKey],
+  const periodSeries = useMemo(() => {
+    const monthsBefore = periodRange === 3 ? 1 : periodRange === 6 ? 3 : 8;
+    const monthsAfter = periodRange - 1 - monthsBefore;
+    return getMonthlyCashFlowSeries(state, monthKey, referenceDate, monthsBefore, monthsAfter);
+  }, [state, monthKey, referenceDate, periodRange]);
+
+  const categoryMonthKeys = useMemo(() => {
+    if (categoryScope === 'month') return [monthKey];
+    return periodSeries.map((p) => p.monthKey);
+  }, [categoryScope, monthKey, periodSeries]);
+
+  const categoryBars = useMemo(
+    () => getCategoryBarBreakdown(state, categoryMonthKeys, categoryFilter),
+    [state, categoryMonthKeys, categoryFilter],
   );
 
-  const totalCategorySpending = categoryBreakdown.reduce((s, c) => s + c.amount, 0);
-  const currentMonthFlow = cashFlowSeries.find((m) => m.monthKey === monthKey);
-  const savingsRate =
-    currentMonthFlow && currentMonthFlow.incomes > 0
-      ? Math.round((currentMonthFlow.net / currentMonthFlow.incomes) * 1000) / 10
-      : 0;
-  const minDailyBalance = dailySeries.reduce(
-    (min, pt) => (pt.balance < min.balance ? pt : min),
-    dailySeries[0] ?? { day: 1, date: `${monthKey}-01`, balance: 0, inflows: 0, outflows: 0 },
-  );
-
-  const expenseCategories = state.categories.filter(
-    (c) => c.kind === 'expense' && c.id !== 'cat-fatura',
-  );
+  const periodTotals = useMemo(() => {
+    const incomes = periodSeries.reduce((s, p) => s + p.incomes, 0);
+    const expenses = periodSeries.reduce((s, p) => s + p.totalOutflows, 0);
+    return { incomes, expenses, net: incomes - expenses };
+  }, [periodSeries]);
 
   function handleAddCategory(e: React.FormEvent) {
     e.preventDefault();
     if (!newCatName.trim()) return;
-    const parsedBudget = Number(newCatBudget.replace(/\./g, '').replace(',', '.')) || 0;
     onAddCategory({
       name: newCatName.trim(),
       color: newCatColor,
-      budget: parsedBudget,
-      kind: 'expense',
+      budget: 0,
+      kind: newCatKind,
     });
     setNewCatName('');
-    setNewCatBudget('0');
   }
+
+  const periodLabel =
+    periodSeries.length >= 2
+      ? `${periodSeries[0].label} até ${periodSeries[periodSeries.length - 1].label}`
+      : formatMonthLong(addMonthsToMonthKey(monthKey, 0));
 
   return (
     <div className="space-y-6">
-      {/* Executive Cash Flow Highlights */}
+      {/* Clean Period Summary Strip */}
       <section className="grid grid-cols-1 divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         <div className="p-5">
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Taxa de economia ({formatMonthLong(monthKey)})
+            Receitas no período ({periodRange} meses)
           </p>
+          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            {formatBRL(periodTotals.incomes)}
+          </p>
+        </div>
+
+        <div className="p-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Despesas no período ({periodRange} meses)
+          </p>
+          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+            {formatBRL(periodTotals.expenses)}
+          </p>
+        </div>
+
+        <div className="p-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Saldo do período</p>
           <p
             className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
-              savingsRate >= 0
+              periodTotals.net >= 0
                 ? 'text-emerald-700 dark:text-emerald-400'
                 : 'text-rose-600 dark:text-rose-400'
             }`}
           >
-            {savingsRate.toFixed(1)}%
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            Resultado: {formatBRL(currentMonthFlow?.net ?? 0, { signed: true })}
-          </p>
-        </div>
-
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Menor saldo previsto no mês</p>
-          <p
-            className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
-              minDailyBalance.balance < 0
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-slate-900 dark:text-white'
-            }`}
-          >
-            {formatBRL(minDailyBalance.balance)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            No dia {String(minDailyBalance.day).padStart(2, '0')} do mês
-          </p>
-        </div>
-
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Comprometido no próximo mês</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-            {formatBRL(commitments[1]?.total ?? 0)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Soma de contas fixas e parcelas ativas
+            {formatBRL(periodTotals.net, { signed: true })}
           </p>
         </div>
       </section>
 
-      {/* Primary Charts Row */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Fluxo de Caixa Mensal (6 meses)
-          </h2>
-          <p className="mt-0.5 mb-4 text-xs text-slate-500 dark:text-slate-400">
-            Comparativo entre receitas, saídas diretas em conta e faturas de cartão de crédito
-          </p>
-          <MonthlyCashFlowChart
-            data={cashFlowSeries}
-            selectedMonthKey={monthKey}
-            onSelectMonth={onSelectMonth}
-          />
-        </section>
-
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Evolução do Saldo Diário ({formatMonthLong(monthKey)})
-          </h2>
-          <p className="mt-0.5 mb-4 text-xs text-slate-500 dark:text-slate-400">
-            Acompanhe o caixa dia a dia para antecipar apertos antes dos vencimentos
-          </p>
-          <DailyBalanceChart data={dailySeries} referenceDate={referenceDate} />
-        </section>
-      </div>
-
-      {/* Category Distribution + Future Commitments */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 xl:col-span-7">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Gastos por Categoria ({formatMonthLong(monthKey)})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {breakdownMode === 'competencia'
-                  ? 'Consumo real: inclui cada compra do cartão na sua categoria sem duplicar a fatura'
-                  : 'Visão de caixa: mostra despesas diretas e o total consolidado das faturas'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900/90 p-1">
-              <button
-                type="button"
-                onClick={() => setBreakdownMode('competencia')}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  breakdownMode === 'competencia'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                Consumo real
-              </button>
-              <button
-                type="button"
-                onClick={() => setBreakdownMode('caixa')}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  breakdownMode === 'caixa'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                Saída de caixa
-              </button>
-            </div>
-          </div>
-
-          {categoryBreakdown.length === 0 ? (
-            <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Nenhuma despesa registrada neste mês para exibir o gráfico de categorias.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-[200px_1fr]">
-              <CategoryDonutChart items={categoryBreakdown} total={totalCategorySpending} />
-
-              <div className="space-y-3.5">
-                {categoryBreakdown.map((item) => {
-                  const overBudget = item.budget > 0 && item.amount > item.budget;
-                  return (
-                    <div key={item.categoryId} className="space-y-1">
-                      <div className="flex items-baseline justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-2.5 w-2.5 rounded-[2px] shrink-0"
-                            style={{ backgroundColor: item.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                            {item.name}
-                          </span>
-                          <span className="text-slate-400 dark:text-slate-500">
-                            {item.count} {item.count === 1 ? 'item' : 'itens'}
-                          </span>
-                        </div>
-                        <div className="font-mono tabular-nums text-right shrink-0">
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">
-                            {formatBRL(item.amount)}
-                          </span>
-                          {item.budget > 0 && (
-                            <span
-                              className={`ml-1.5 ${
-                                overBudget
-                                  ? 'text-rose-600 dark:text-rose-400 font-medium'
-                                  : 'text-slate-400 dark:text-slate-500'
-                              }`}
-                            >
-                              / {formatBRL(item.budget)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              item.budget > 0 ? item.budgetPercent : item.sharePercent,
-                            )}%`,
-                            backgroundColor: overBudget ? '#F43F5E' : item.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 xl:col-span-5">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Comprometimento Futuro (6 meses)
-          </h2>
-          <p className="mt-0.5 mb-5 text-xs text-slate-500 dark:text-slate-400">
-            Parcelas e despesas recorrentes já agendadas automaticamente nos próximos meses
-          </p>
-          <FutureCommitmentsChart data={commitments} />
-        </section>
-      </div>
-
-      {/* Category & Budget Configuration */}
+      {/* Bar Chart 1: Receitas e Despesas por Período */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Categorias e Metas Mensais
+              Despesas e Receitas por Período
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Crie novas categorias ou ajuste o limite mensal de cada grupo de gastos
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {periodLabel}
             </p>
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900 p-1">
+            {([3, 6, 12] as const).map((months) => (
+              <button
+                key={months}
+                type="button"
+                onClick={() => setPeriodRange(months)}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  periodRange === months
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {months} meses
+              </button>
+            ))}
           </div>
         </div>
 
-        <form
-          onSubmit={handleAddCategory}
-          className="mb-5 flex flex-wrap items-end gap-3 border-b border-slate-200 dark:border-slate-800 pb-5"
-        >
-          <div className="flex-1 min-w-[180px]">
+        <PeriodBarChart
+          data={periodSeries}
+          selectedMonthKey={monthKey}
+          onSelectMonth={onSelectMonth}
+        />
+      </section>
+
+      {/* Bar Chart 2: Despesas e Receitas por Categoria */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Despesas e Receitas por Categoria
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {categoryScope === 'month'
+                ? formatMonthLong(monthKey)
+                : `Acumulado de ${periodRange} meses (${periodLabel})`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900 p-1">
+              {[
+                { id: 'month' as const, label: 'Mês atual' },
+                { id: 'period' as const, label: `${periodRange} meses` },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCategoryScope(opt.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    categoryScope === opt.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900 p-1">
+              {[
+                { id: 'all' as const, label: 'Todas' },
+                { id: 'expense' as const, label: 'Despesas' },
+                { id: 'income' as const, label: 'Receitas' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCategoryFilter(opt.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    categoryFilter === opt.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <CategoryBarChart
+          items={categoryBars}
+          emptyMessage="Nenhuma despesa ou receita registrada no período selecionado."
+        />
+      </section>
+
+      {/* Compact Category Creator */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
+          Nova Categoria
+        </h2>
+        <form onSubmit={handleAddCategory} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[200px]">
             <label htmlFor="new-cat-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Nova categoria
+              Nome
             </label>
             <input
               id="new-cat-name"
               type="text"
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
-              placeholder="Ex.: Pets, Investimentos, Presentes"
+              placeholder="Ex.: Mercado, Pets, Investimentos"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
 
           <div className="w-36">
-            <label htmlFor="new-cat-budget" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Meta mensal (R$)
+            <label htmlFor="new-cat-kind" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Tipo
             </label>
-            <input
-              id="new-cat-budget"
-              type="text"
-              inputMode="decimal"
-              value={newCatBudget}
-              onChange={(e) => setNewCatBudget(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-            />
+            <select
+              id="new-cat-kind"
+              value={newCatKind}
+              onChange={(e) => setNewCatKind(e.target.value as 'expense' | 'income')}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="expense">Despesa</option>
+              <option value="income">Receita</option>
+            </select>
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Cor</span>
+            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Cor
+            </span>
             <div className="flex items-center gap-1.5">
               {COLOR_SWATCHES.map((swatch) => (
                 <button
@@ -348,53 +276,9 @@ export function ReportsView({
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Adicionar Categoria
+            Adicionar
           </button>
         </form>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {expenseCategories.map((cat) => {
-            const draft = budgetDrafts[cat.id] ?? String(cat.budget);
-            return (
-              <div
-                key={cat.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 px-3.5 py-2.5"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="h-3 w-3 rounded-[2px] shrink-0"
-                    style={{ backgroundColor: cat.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                    {cat.name}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <label htmlFor={`budget-${cat.id}`} className="sr-only">
-                    Meta mensal para {cat.name}
-                  </label>
-                  <input
-                    id={`budget-${cat.id}`}
-                    type="text"
-                    inputMode="decimal"
-                    value={draft}
-                    onChange={(e) =>
-                      setBudgetDrafts((prev) => ({ ...prev, [cat.id]: e.target.value }))
-                    }
-                    onBlur={() => {
-                      const val = Number(draft.replace(/\./g, '').replace(',', '.'));
-                      if (Number.isFinite(val) && val >= 0) {
-                        onUpdateCategoryBudget(cat.id, val);
-                      }
-                    }}
-                    className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
       </section>
     </div>
   );

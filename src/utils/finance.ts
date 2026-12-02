@@ -728,6 +728,79 @@ export function getCategoryBreakdown(
   return items.sort((a, b) => b.amount - a.amount);
 }
 
+export interface CategoryBarItem {
+  categoryId: string;
+  name: string;
+  color: string;
+  kind: 'income' | 'expense';
+  amount: number;
+  sharePercent: number;
+  count: number;
+}
+
+/**
+ * Returns unified income & expense totals grouped by category over `monthKeys`.
+ * Uses direct account expenses + individual credit card purchases (never double-counting paid invoices).
+ */
+export function getCategoryBarBreakdown(
+  state: AppState,
+  monthKeys: string[],
+  kindFilter: 'all' | 'expense' | 'income' = 'all',
+): CategoryBarItem[] {
+  const monthSet = new Set(monthKeys);
+  const totals = new Map<string, { kind: 'income' | 'expense'; amount: number; count: number }>();
+
+  const addEntry = (categoryId: string, kind: 'income' | 'expense', amount: number) => {
+    const key = `${kind}:${categoryId}`;
+    const cur = totals.get(key) ?? { kind, amount: 0, count: 0 };
+    cur.amount = roundCents(cur.amount + amount);
+    cur.count += 1;
+    totals.set(key, cur);
+  };
+
+  if (kindFilter === 'all' || kindFilter === 'income') {
+    for (const tx of state.transactions) {
+      if (tx.kind !== 'income') continue;
+      if (!monthSet.has(getMonthKeyFromDate(tx.date))) continue;
+      addEntry(tx.categoryId, 'income', tx.amount);
+    }
+  }
+
+  if (kindFilter === 'all' || kindFilter === 'expense') {
+    for (const tx of state.transactions) {
+      if (tx.kind !== 'expense') continue;
+      if (!monthSet.has(getMonthKeyFromDate(tx.date))) continue;
+      addEntry(tx.categoryId, 'expense', tx.amount);
+    }
+
+    for (const purchase of state.cardPurchases) {
+      if (!monthSet.has(purchase.invoiceMonth)) continue;
+      addEntry(purchase.categoryId, 'expense', purchase.amount);
+    }
+  }
+
+  const grandTotal = roundCents(
+    Array.from(totals.values()).reduce((sum, item) => sum + item.amount, 0),
+  );
+
+  const items: CategoryBarItem[] = [];
+  for (const [key, data] of totals.entries()) {
+    const catId = key.slice(key.indexOf(':') + 1);
+    const cat = state.categories.find((c) => c.id === catId);
+    items.push({
+      categoryId: catId,
+      name: cat?.name ?? (data.kind === 'income' ? 'Receitas' : 'Outros'),
+      color: cat?.color ?? (data.kind === 'income' ? '#10B981' : '#F43F5E'),
+      kind: data.kind,
+      amount: data.amount,
+      sharePercent: grandTotal > 0 ? Math.round((data.amount / grandTotal) * 1000) / 10 : 0,
+      count: data.count,
+    });
+  }
+
+  return items.sort((a, b) => b.amount - a.amount);
+}
+
 /**
  * Calculates committed future monthly obligations (installments + recurring fixed expenses + card installments)
  * over the next `count` months starting at `startMonthKey`.
