@@ -40,5 +40,14 @@ git push -u origin main
    - **Framework Preset:** Vite
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist` (onde fica o `index.html` final)
-4. Não é necessário configurar variáveis de ambiente — os dados ficam salvos localmente no navegador (`localStorage`).
-5. Clique em **Deploy**.
+4. Clique em **Deploy**.
+
+### 3. Sincronização multi-dispositivo (Firebase)
+
+O aplicativo começa **100% zerado** e utiliza **Firebase Authentication (Login com Google)** e **Cloud Firestore** para sincronizar seus dados automaticamente entre celular e computador.
+
+Para que o login com Google funcione no endereço publicado na Vercel:
+1. Abra o [Firebase Console](https://console.firebase.google.com) no projeto configurado em `firebase-applet-config.json`.
+2. Acesse **Authentication → Settings → Authorized domains**.
+3. Clique em **Add domain** e adicione o domínio gerado pela Vercel (ex.: `seu-app.vercel.app`).
+

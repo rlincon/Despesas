@@ -2,14 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   BankAccount,
+  CardPurchase,
   Category,
   CreditCard,
+  PaidInvoice,
   RecurrenceMode,
+  Transaction,
 } from '../types/finance';
-import type { AddCardPurchasePayload, AddTransactionPayload } from '../store/useFinanceStore';
+import type {
+  AddCardPurchasePayload,
+  AddTransactionPayload,
+  UpdateCardPurchasePayload,
+  UpdateTransactionPayload,
+} from '../store/useFinanceStore';
 import { computeInvoiceMonth, getCardMetrics } from '../utils/finance';
-import { addMonthsToMonthKey, formatBRL, formatMonthLong, splitIntoInstallments } from '../utils/format';
-import type { CardPurchase, PaidInvoice } from '../types/finance';
+import {
+  addMonthsToMonthKey,
+  formatBRL,
+  formatMonthLong,
+  splitIntoInstallments,
+} from '../utils/format';
 
 export type LaunchMode = 'account_expense' | 'card_purchase' | 'income';
 
@@ -17,6 +29,8 @@ interface TransactionModalProps {
   open: boolean;
   initialMode?: LaunchMode;
   initialCardId?: string;
+  editingTransaction?: Transaction | null;
+  editingPurchase?: CardPurchase | null;
   defaultDate: string;
   categories: Category[];
   accounts: BankAccount[];
@@ -25,13 +39,17 @@ interface TransactionModalProps {
   paidInvoices: PaidInvoice[];
   onClose: () => void;
   onAddTransaction: (payload: AddTransactionPayload) => void;
+  onUpdateTransaction: (txId: string, payload: UpdateTransactionPayload) => void;
   onAddCardPurchase: (payload: AddCardPurchasePayload) => void;
+  onUpdateCardPurchase: (purchaseId: string, payload: UpdateCardPurchasePayload) => void;
 }
 
 export function TransactionModal({
   open,
   initialMode = 'account_expense',
   initialCardId,
+  editingTransaction = null,
+  editingPurchase = null,
   defaultDate,
   categories,
   accounts,
@@ -40,8 +58,12 @@ export function TransactionModal({
   paidInvoices,
   onClose,
   onAddTransaction,
+  onUpdateTransaction,
   onAddCardPurchase,
+  onUpdateCardPurchase,
 }: TransactionModalProps) {
+  const isEditing = Boolean(editingTransaction || editingPurchase);
+
   const [mode, setMode] = useState<LaunchMode>(initialMode);
   const [description, setDescription] = useState('');
   const [amountInput, setAmountInput] = useState('');
@@ -65,6 +87,32 @@ export function TransactionModal({
 
   useEffect(() => {
     if (!open) return;
+
+    if (editingTransaction) {
+      setMode(editingTransaction.kind === 'income' ? 'income' : 'account_expense');
+      setDescription(editingTransaction.description);
+      setAmountInput(String(editingTransaction.amount).replace('.', ','));
+      setDate(editingTransaction.date);
+      setCategoryId(editingTransaction.categoryId);
+      setAccountId(editingTransaction.accountId);
+      setPaid(editingTransaction.paid);
+      setRecurrenceMode('single');
+      setError('');
+      return;
+    }
+
+    if (editingPurchase) {
+      setMode('card_purchase');
+      setDescription(editingPurchase.description);
+      setAmountInput(String(editingPurchase.amount).replace('.', ','));
+      setDate(editingPurchase.purchaseDate);
+      setCategoryId(editingPurchase.categoryId);
+      setCardId(editingPurchase.cardId);
+      setRecurrenceMode('single');
+      setError('');
+      return;
+    }
+
     setMode(initialMode);
     setDescription('');
     setAmountInput('');
@@ -76,7 +124,16 @@ export function TransactionModal({
     setRepeatCount('3');
     setAmountIsTotal(true);
     setError('');
-  }, [open, initialMode, initialCardId, defaultDate, accounts, cards]);
+  }, [
+    open,
+    initialMode,
+    initialCardId,
+    editingTransaction,
+    editingPurchase,
+    defaultDate,
+    accounts,
+    cards,
+  ]);
 
   useEffect(() => {
     if (!availableCategories.some((c) => c.id === categoryId)) {
@@ -94,7 +151,7 @@ export function TransactionModal({
   const selectedCard = cards.find((c) => c.id === cardId);
 
   const previewSummary = useMemo(() => {
-    if (parsedAmount <= 0 || !date) return null;
+    if (isEditing || parsedAmount <= 0 || !date) return null;
 
     if (mode === 'card_purchase' && selectedCard) {
       const firstInv = computeInvoiceMonth(date, selectedCard);
@@ -133,7 +190,18 @@ export function TransactionModal({
     }
 
     return null;
-  }, [parsedAmount, date, mode, selectedCard, cardPurchases, paidInvoices, recurrenceMode, count, amountIsTotal]);
+  }, [
+    isEditing,
+    parsedAmount,
+    date,
+    mode,
+    selectedCard,
+    cardPurchases,
+    paidInvoices,
+    recurrenceMode,
+    count,
+    amountIsTotal,
+  ]);
 
   if (!open) return null;
 
@@ -152,9 +220,37 @@ export function TransactionModal({
       return;
     }
 
+    if (editingTransaction) {
+      if (!accountId) {
+        setError('Selecione uma conta corrente.');
+        return;
+      }
+      onUpdateTransaction(editingTransaction.id, {
+        description: description.trim(),
+        amount: parsedAmount,
+        date,
+        categoryId,
+        accountId,
+        paid,
+      });
+      onClose();
+      return;
+    }
+
+    if (editingPurchase) {
+      onUpdateCardPurchase(editingPurchase.id, {
+        description: description.trim(),
+        amount: parsedAmount,
+        purchaseDate: date,
+        categoryId,
+      });
+      onClose();
+      return;
+    }
+
     if (mode === 'card_purchase') {
       if (!selectedCard) {
-        setError('Cadastre ou selecione um cartão de crédito.');
+        setError('Cadastre primeiro um cartão na aba Cartões de Crédito.');
         return;
       }
       onAddCardPurchase({
@@ -169,7 +265,7 @@ export function TransactionModal({
       });
     } else {
       if (!accountId) {
-        setError('Selecione uma conta corrente.');
+        setError('Cadastre ou selecione uma conta corrente.');
         return;
       }
       onAddTransaction({
@@ -190,55 +286,56 @@ export function TransactionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-launch-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h2 id="modal-launch-title" className="text-base font-semibold text-slate-900">
-            Novo Lançamento
+      <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4">
+          <h2 id="modal-launch-title" className="text-base font-semibold text-slate-900 dark:text-white">
+            {isEditing ? 'Editar Lançamento' : 'Novo Lançamento'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar modal de novo lançamento"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+            aria-label="Fechar modal de lançamento"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
-          {/* Segmented mode selector */}
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-            {[
-              { id: 'account_expense' as const, label: 'Despesa Conta' },
-              { id: 'card_purchase' as const, label: 'Compra Cartão' },
-              { id: 'income' as const, label: 'Receita' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setMode(tab.id);
-                  setError('');
-                }}
-                className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                  mode === tab.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {!isEditing && (
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 dark:bg-slate-900/90 p-1">
+              {[
+                { id: 'account_expense' as const, label: 'Despesa Conta' },
+                { id: 'card_purchase' as const, label: 'Compra Cartão' },
+                { id: 'income' as const, label: 'Receita' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(tab.id);
+                    setError('');
+                  }}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    mode === tab.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label htmlFor="tx-desc" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="tx-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Descrição
               </label>
               <input
@@ -253,15 +350,15 @@ export function TransactionModal({
                       ? 'Ex.: Salário, Freelance, Reembolso'
                       : 'Ex.: Aluguel, Conta de Luz, Curso de Inglês'
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
 
             <div>
-              <label htmlFor="tx-amount" className="block text-xs font-medium text-slate-700 mb-1">
-                {recurrenceMode === 'installment' && amountIsTotal
+              <label htmlFor="tx-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {!isEditing && recurrenceMode === 'installment' && amountIsTotal
                   ? 'Valor total (R$)'
-                  : recurrenceMode === 'single'
+                  : isEditing || recurrenceMode === 'single'
                     ? 'Valor (R$)'
                     : 'Valor mensal (R$)'}
               </label>
@@ -272,12 +369,12 @@ export function TransactionModal({
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 placeholder="0,00"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
 
             <div>
-              <label htmlFor="tx-date" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="tx-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 {mode === 'card_purchase' ? 'Data da compra' : 'Data de vencimento'}
               </label>
               <input
@@ -285,19 +382,19 @@ export function TransactionModal({
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
 
             <div>
-              <label htmlFor="tx-cat" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="tx-cat" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Categoria
               </label>
               <select
                 id="tx-cat"
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               >
                 {availableCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -309,161 +406,183 @@ export function TransactionModal({
 
             {mode === 'card_purchase' ? (
               <div>
-                <label htmlFor="tx-card" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="tx-card" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Cartão de Crédito
                 </label>
                 <select
                   id="tx-card"
+                  disabled={Boolean(editingPurchase)}
                   value={cardId}
                   onChange={(e) => setCardId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
                 >
-                  {cards.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
+                  {cards.length === 0 ? (
+                    <option value="">Nenhum cartão cadastrado</option>
+                  ) : (
+                    cards.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             ) : (
               <div>
-                <label htmlFor="tx-account" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="tx-account" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Conta Corrente
                 </label>
                 <select
                   id="tx-account"
                   value={accountId}
                   onChange={(e) => setAccountId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                 >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name}
-                    </option>
-                  ))}
+                  {accounts.length === 0 ? (
+                    <option value="">Nenhuma conta cadastrada</option>
+                  ) : (
+                    accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             )}
           </div>
 
-          {/* Repetition / Installment selector */}
-          <div className="border-t border-slate-200 pt-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-700">Repetição / Parcelamento</span>
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
-                {[
-                  { id: 'single' as const, label: 'Única' },
-                  { id: 'installment' as const, label: 'Parcelada' },
-                  { id: 'fixed' as const, label: 'Fixa mensal' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setRecurrenceMode(opt.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      recurrenceMode === opt.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {recurrenceMode !== 'single' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="tx-repeat-count" className="block text-xs font-medium text-slate-600 mb-1">
-                    {recurrenceMode === 'installment' ? 'Número de parcelas' : 'Repetir por quantos meses'}
-                  </label>
-                  <input
-                    id="tx-repeat-count"
-                    type="number"
-                    min={2}
-                    max={36}
-                    value={repeatCount}
-                    onChange={(e) => setRepeatCount(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                  />
-                </div>
-
-                {recurrenceMode === 'installment' && (
-                  <div>
-                    <span className="block text-xs font-medium text-slate-600 mb-1">
-                      Cálculo das parcelas
-                    </span>
-                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setAmountIsTotal(true)}
-                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-                          amountIsTotal ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                        }`}
-                      >
-                        Dividir total
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAmountIsTotal(false)}
-                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-                          !amountIsTotal ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                        }`}
-                      >
-                        Valor por parcela
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {mode !== 'card_purchase' && (
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-1">
-                <input
-                  type="checkbox"
-                  checked={paid}
-                  onChange={(e) => setPaid(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span>
-                  {recurrenceMode === 'single'
-                    ? mode === 'income'
-                      ? 'Já recebido e conciliado na conta'
-                      : 'Já pago e conciliado na conta'
-                    : 'Marcar apenas o 1º mês como pago/conciliado'}
+          {/* Repetition / Installment selector (creation only) */}
+          {!isEditing && (
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Repetição / Parcelamento
                 </span>
-              </label>
-            )}
-
-            {previewSummary && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 space-y-0.5">
-                <p className="font-medium text-slate-800">{previewSummary.line1}</p>
-                <p>{previewSummary.line2}</p>
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900/90 p-0.5">
+                  {[
+                    { id: 'single' as const, label: 'Única' },
+                    { id: 'installment' as const, label: 'Parcelada' },
+                    { id: 'fixed' as const, label: 'Fixa mensal' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRecurrenceMode(opt.id)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        recurrenceMode === opt.id
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-          </div>
+
+              {recurrenceMode !== 'single' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="tx-repeat-count"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      {recurrenceMode === 'installment'
+                        ? 'Número de parcelas'
+                        : 'Repetir por quantos meses'}
+                    </label>
+                    <input
+                      id="tx-repeat-count"
+                      type="number"
+                      min={2}
+                      max={36}
+                      value={repeatCount}
+                      onChange={(e) => setRepeatCount(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {recurrenceMode === 'installment' && (
+                    <div>
+                      <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        Cálculo das parcelas
+                      </span>
+                      <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900/90 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setAmountIsTotal(true)}
+                          className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                            amountIsTotal
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Dividir total
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmountIsTotal(false)}
+                          className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                            !amountIsTotal
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Valor por parcela
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {previewSummary && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-400 space-y-0.5">
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{previewSummary.line1}</p>
+                  <p>{previewSummary.line2}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode !== 'card_purchase' && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none pt-1">
+              <input
+                type="checkbox"
+                checked={paid}
+                onChange={(e) => setPaid(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 accent-emerald-600"
+              />
+              <span>
+                {isEditing || recurrenceMode === 'single'
+                  ? mode === 'income'
+                    ? 'Já recebido e conciliado na conta'
+                    : 'Já pago e conciliado na conta'
+                  : 'Marcar apenas o 1º mês como pago/conciliado'}
+              </span>
+            </label>
+          )}
 
           {error && (
-            <p className="text-xs font-medium text-red-600" role="alert">
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
               {error}
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition-colors"
+              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
             >
-              Salvar Lançamento
+              {isEditing ? 'Salvar Alterações' : 'Salvar Lançamento'}
             </button>
           </div>
         </form>

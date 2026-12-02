@@ -1,6 +1,15 @@
 import { useState } from 'react';
-import { CheckCircle2, CreditCard as CreditCardIcon, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  CreditCard as CreditCardIcon,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { AppState, CardInvoiceSummary, CardPurchase, CreditCard } from '../types/finance';
+import type { UpdateCardPayload } from '../store/useFinanceStore';
 import { getCardInvoiceSummary, getCardMetrics } from '../utils/finance';
 import { formatBRL, formatFullDate, formatMonthLong, formatShortDate } from '../utils/format';
 
@@ -11,10 +20,13 @@ interface CardsViewProps {
   selectedCardId: string | null;
   onSelectCard: (cardId: string) => void;
   onOpenNewPurchase: (cardId: string) => void;
+  onEditPurchase: (purchase: CardPurchase) => void;
   onOpenPayInvoice: (invoice: CardInvoiceSummary) => void;
   onReopenInvoice: (cardId: string, invoiceMonth: string) => void;
   onDeletePurchase: (purchaseId: string, deleteSeries: boolean) => void;
   onAddCard: (card: Omit<CreditCard, 'id'>) => void;
+  onUpdateCard: (cardId: string, payload: UpdateCardPayload) => void;
+  onDeleteCard: (cardId: string) => void;
 }
 
 export function CardsView({
@@ -24,21 +36,26 @@ export function CardsView({
   selectedCardId,
   onSelectCard,
   onOpenNewPurchase,
+  onEditPurchase,
   onOpenPayInvoice,
   onReopenInvoice,
   onDeletePurchase,
   onAddCard,
+  onUpdateCard,
+  onDeleteCard,
 }: CardsViewProps) {
-  const [showAddCard, setShowAddCard] = useState(false);
+  const [showCardModal, setShowCardModal] = useState(false);
+  const [editingCard, setEditingCard] = useState<CreditCard | null>(null);
+  const [confirmDeleteCard, setConfirmDeleteCard] = useState<CreditCard | null>(null);
   const [confirmDeletePurchase, setConfirmDeletePurchase] = useState<CardPurchase | null>(null);
 
-  // Add card form state
-  const [newName, setNewName] = useState('');
-  const [newBrand, setNewBrand] = useState('Mastercard');
-  const [newLimit, setNewLimit] = useState('5000');
-  const [newClosingDay, setNewClosingDay] = useState('25');
-  const [newDueDay, setNewDueDay] = useState('5');
-  const [newAccountId, setNewAccountId] = useState(state.accounts[0]?.id ?? '');
+  // Add / Edit card form state
+  const [cardName, setCardName] = useState('');
+  const [cardBrand, setCardBrand] = useState('Mastercard');
+  const [cardLimit, setCardLimit] = useState('0');
+  const [cardClosingDay, setCardClosingDay] = useState('25');
+  const [cardDueDay, setCardDueDay] = useState('5');
+  const [cardAccountId, setCardAccountId] = useState(state.accounts[0]?.id ?? '');
 
   const activeCard =
     state.cards.find((c) => c.id === selectedCardId) ?? state.cards[0] ?? null;
@@ -47,24 +64,60 @@ export function CardsView({
     ? getCardMetrics(activeCard, state.cardPurchases, state.paidInvoices)
     : null;
   const activeInvoice = activeCard
-    ? getCardInvoiceSummary(activeCard, monthKey, state.cardPurchases, state.paidInvoices, referenceDate)
+    ? getCardInvoiceSummary(
+        activeCard,
+        monthKey,
+        state.cardPurchases,
+        state.paidInvoices,
+        referenceDate,
+      )
     : null;
 
-  function handleCreateCard(e: React.FormEvent) {
+  function openCreateCard() {
+    setEditingCard(null);
+    setCardName('');
+    setCardBrand('Mastercard');
+    setCardLimit('0');
+    setCardClosingDay('25');
+    setCardDueDay('5');
+    setCardAccountId(state.accounts[0]?.id ?? '');
+    setShowCardModal(true);
+  }
+
+  function openEditCard(card: CreditCard) {
+    setEditingCard(card);
+    setCardName(card.name);
+    setCardBrand(card.brand);
+    setCardLimit(String(card.limit).replace('.', ','));
+    setCardClosingDay(String(card.closingDay));
+    setCardDueDay(String(card.dueDay));
+    setCardAccountId(card.defaultAccountId || state.accounts[0]?.id || '');
+    setShowCardModal(true);
+  }
+
+  function handleSaveCard(e: React.FormEvent) {
     e.preventDefault();
-    const parsedLimit = Number(newLimit.replace(/\./g, '').replace(',', '.'));
-    if (!newName.trim() || !Number.isFinite(parsedLimit) || parsedLimit <= 0) return;
-    onAddCard({
-      name: newName.trim(),
-      brand: newBrand.trim() || 'Mastercard',
+    const cleaned = cardLimit.trim() === '' ? '0' : cardLimit.replace(/\./g, '').replace(',', '.');
+    const parsedLimit = Number(cleaned);
+    if (!cardName.trim() || !Number.isFinite(parsedLimit) || parsedLimit < 0) return;
+
+    const payload = {
+      name: cardName.trim(),
+      brand: cardBrand.trim() || 'Mastercard',
       limit: parsedLimit,
-      closingDay: Math.max(1, Math.min(28, parseInt(newClosingDay, 10) || 25)),
-      dueDay: Math.max(1, Math.min(28, parseInt(newDueDay, 10) || 5)),
-      defaultAccountId: newAccountId || state.accounts[0]?.id || '',
-      color: '#0F766E',
-    });
-    setNewName('');
-    setShowAddCard(false);
+      closingDay: Math.max(1, Math.min(28, parseInt(cardClosingDay, 10) || 25)),
+      dueDay: Math.max(1, Math.min(28, parseInt(cardDueDay, 10) || 5)),
+      defaultAccountId: cardAccountId || state.accounts[0]?.id || '',
+      color: editingCard?.color ?? '#10B981',
+    };
+
+    if (editingCard) {
+      onUpdateCard(editingCard.id, payload);
+    } else {
+      onAddCard(payload);
+    }
+    setShowCardModal(false);
+    setEditingCard(null);
   }
 
   return (
@@ -82,17 +135,21 @@ export function CardsView({
                 onClick={() => onSelectCard(card.id)}
                 className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors ${
                   isSelected
-                    ? 'border-teal-700 bg-teal-50/50 text-slate-900'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    ? 'border-emerald-600 dark:border-emerald-500/60 bg-emerald-50/70 dark:bg-emerald-500/12 text-slate-900 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
                 <CreditCardIcon
-                  className={`h-4 w-4 shrink-0 ${isSelected ? 'text-teal-700' : 'text-slate-400'}`}
+                  className={`h-4 w-4 shrink-0 ${
+                    isSelected
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
                   aria-hidden="true"
                 />
                 <div>
                   <p className="text-sm font-semibold whitespace-nowrap">{card.name}</p>
-                  <p className="font-mono text-xs tabular-nums text-slate-500">
+                  <p className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
                     Disp. {formatBRL(metrics.availableLimit)}
                   </p>
                 </div>
@@ -103,74 +160,143 @@ export function CardsView({
 
         <button
           type="button"
-          onClick={() => setShowAddCard(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          onClick={openCreateCard}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           Adicionar Cartão
         </button>
       </div>
 
-      {activeCard && activeMetrics && activeInvoice ? (
+      {!activeCard ? (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-6 py-12 flex flex-col items-center text-center">
+          <div className="fintech-card-surface mb-6 w-full max-w-xs aspect-[1.6/1] rounded-2xl border border-slate-700/70 p-5 flex flex-col justify-between text-left text-slate-200 shadow-lg">
+            <div className="flex items-center justify-between">
+              {/* EMV Chip */}
+              <svg className="h-7 w-9 text-amber-300/80" viewBox="0 0 36 26" fill="none" aria-hidden="true">
+                <rect x="1" y="1" width="34" height="24" rx="4" stroke="currentColor" strokeWidth="1.4" fill="currentColor" fillOpacity="0.15" />
+                <path d="M12 1v24M24 1v24M1 13h34" stroke="currentColor" strokeWidth="1" strokeOpacity="0.6" />
+              </svg>
+              <span className="text-xs font-semibold tracking-wide text-slate-300">ClaraFluxo</span>
+            </div>
+            <div>
+              <p className="font-mono text-sm tracking-[0.2em] text-slate-300">•••• •••• •••• 0000</p>
+              <p className="mt-2 text-[11px] text-slate-400">Sem cartão cadastrado</p>
+            </div>
+          </div>
+
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            Nenhum cartão de crédito cadastrado
+          </h2>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Cadastre seus cartões para controlar o limite disponível, lançar compras parceladas e gerar a fatura automaticamente nas despesas mensais.
+          </p>
+          <button
+            type="button"
+            onClick={openCreateCard}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Cadastrar Primeiro Cartão
+          </button>
+        </section>
+      ) : activeMetrics && activeInvoice ? (
         <>
-          {/* Card Limit & Current Invoice Control Panel */}
-          <section className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-            {/* Limit Status */}
-            <div className="p-6 lg:col-span-6 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">{activeCard.name}</h2>
-                  <p className="text-xs text-slate-500">
-                    {activeCard.brand} · Fecha dia {activeCard.closingDay} · Vence dia {activeCard.dueDay}
-                  </p>
+          {/* Card Visual + Limit + Current Invoice Control Panel */}
+          <section className="grid grid-cols-1 divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+            {/* Physical Card Visual + Limit Status */}
+            <div className="p-6 lg:col-span-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                {/* Metallic Credit Card Visual */}
+                <div className="fintech-card-surface w-full sm:w-64 shrink-0 aspect-[1.62/1] rounded-xl border border-slate-700/80 p-4 flex flex-col justify-between text-slate-100">
+                  <div className="flex items-center justify-between">
+                    <svg className="h-6 w-8 text-amber-300/85" viewBox="0 0 36 26" fill="none" aria-hidden="true">
+                      <rect x="1" y="1" width="34" height="24" rx="4" stroke="currentColor" strokeWidth="1.4" fill="currentColor" fillOpacity="0.16" />
+                      <path d="M12 1v24M24 1v24M1 13h34" stroke="currentColor" strokeWidth="1" strokeOpacity="0.6" />
+                    </svg>
+                    <span className="text-[11px] font-semibold text-slate-300 tracking-wide">
+                      {activeCard.brand}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-white truncate">{activeCard.name}</p>
+                    <p className="mt-1 font-mono text-[11px] text-slate-400">
+                      Fecha dia {activeCard.closingDay} · Vence dia {activeCard.dueDay}
+                    </p>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenNewPurchase(activeCard.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Nova Compra
-                </button>
+
+                {/* Actions */}
+                <div className="flex flex-wrap sm:flex-col items-stretch gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onOpenNewPurchase(activeCard.id)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Nova Compra
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditCard(activeCard)}
+                      aria-label={`Editar cartão ${activeCard.name}`}
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCard(activeCard)}
+                      aria-label={`Excluir cartão ${activeCard.name}`}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-2 pt-1">
+              <div className="space-y-2">
                 <div className="flex items-baseline justify-between text-xs">
-                  <span className="text-slate-500">
+                  <span className="text-slate-500 dark:text-slate-400">
                     Limite comprometido (faturas abertas + parcelas futuras)
                   </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {activeMetrics.utilizationPercent.toFixed(1)}%
                   </span>
                 </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                   <div
                     className={`h-full rounded-full transition-all duration-200 ${
-                      activeMetrics.utilizationPercent >= 80 ? 'bg-red-600' : 'bg-teal-700'
+                      activeMetrics.utilizationPercent >= 80 ? 'bg-rose-500' : 'bg-emerald-500'
                     }`}
                     style={{ width: `${Math.min(100, activeMetrics.utilizationPercent)}%` }}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-3 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800/80">
                 <div>
-                  <p className="text-xs text-slate-500">Limite total</p>
-                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Limite total</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {formatBRL(activeMetrics.limit)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Em uso</p>
-                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-amber-700">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Em uso</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                     {formatBRL(activeMetrics.usedLimit)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Disponível</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Disponível</p>
                   <p
                     className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
-                      activeMetrics.availableLimit < 0 ? 'text-red-600' : 'text-emerald-700'
+                      activeMetrics.availableLimit < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
                     }`}
                   >
                     {formatBRL(activeMetrics.availableLimit)}
@@ -183,18 +309,18 @@ export function CardsView({
             <div className="p-6 lg:col-span-6 flex flex-col justify-between gap-4">
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-500">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Fatura de {formatMonthLong(monthKey)}
                   </span>
                   <span
                     className={`text-xs font-semibold ${
                       activeInvoice.status === 'paid'
-                        ? 'text-emerald-700'
+                        ? 'text-emerald-600 dark:text-emerald-400'
                         : activeInvoice.status === 'overdue'
-                          ? 'text-red-600'
+                          ? 'text-rose-600 dark:text-rose-400'
                           : activeInvoice.status === 'closed'
-                            ? 'text-amber-700'
-                            : 'text-slate-600'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
                     {activeInvoice.status === 'paid'
@@ -209,31 +335,31 @@ export function CardsView({
                   </span>
                 </div>
 
-                <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-slate-900">
+                <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-slate-900 dark:text-white">
                   {formatBRL(activeInvoice.total)}
                 </p>
 
-                <p className="mt-1.5 text-xs text-slate-500">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                   Fechamento em {formatFullDate(activeInvoice.closingDate)} · Vencimento em{' '}
-                  <strong className="font-medium text-slate-700">
+                  <strong className="font-medium text-slate-700 dark:text-slate-200">
                     {formatFullDate(activeInvoice.dueDate)}
                   </strong>
                 </p>
 
                 {activeInvoice.paidRecord && (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-700">
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       Paga em {formatFullDate(activeInvoice.paidRecord.paidAt)} via{' '}
-                      {state.accounts.find((a) => a.id === activeInvoice.paidRecord?.accountId)?.name ??
-                        'Conta corrente'}
+                      {state.accounts.find((a) => a.id === activeInvoice.paidRecord?.accountId)
+                        ?.name ?? 'Conta corrente'}
                     </span>
                   </p>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                <p className="text-xs text-slate-500 max-w-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800/80 pt-4">
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
                   Esta fatura entra automaticamente nas Despesas Mensais para conciliação bancária sem duplicar seus gastos.
                 </p>
 
@@ -241,7 +367,7 @@ export function CardsView({
                   <button
                     type="button"
                     onClick={() => onReopenInvoice(activeCard.id, monthKey)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     Estornar Pagamento
@@ -250,7 +376,7 @@ export function CardsView({
                   <button
                     type="button"
                     onClick={() => onOpenPayInvoice(activeInvoice)}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
                   >
                     Pagar Fatura
                   </button>
@@ -260,13 +386,13 @@ export function CardsView({
           </section>
 
           {/* Purchases inside this billing cycle */}
-          <section className="rounded-xl border border-slate-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                   Lançamentos na Fatura ({activeInvoice.items.length})
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Cada compra reduz o limite disponível imediatamente e libera o saldo quando a fatura é paga
                 </p>
               </div>
@@ -274,10 +400,10 @@ export function CardsView({
 
             {activeInvoice.items.length === 0 ? (
               <div className="px-6 py-10 text-center">
-                <p className="text-sm font-medium text-slate-700">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                   Nenhuma compra nesta fatura de {formatMonthLong(monthKey)}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Registre compras à vista ou parceladas neste cartão para acompanhar o limite e gerar a fatura automaticamente.
                 </p>
               </div>
@@ -285,57 +411,73 @@ export function CardsView({
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
                       <th className="py-3 pl-5 pr-3">Data compra</th>
                       <th className="py-3 px-3">Estabelecimento / Descrição</th>
                       <th className="py-3 px-3">Categoria</th>
                       <th className="py-3 px-3">Parcela</th>
                       <th className="py-3 px-3 text-right">Valor na fatura</th>
-                      <th className="py-3 pl-3 pr-5 text-right">Ação</th>
+                      <th className="py-3 pl-3 pr-5 text-right">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
                     {activeInvoice.items.map((item) => {
                       const cat = state.categories.find((c) => c.id === item.categoryId);
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600">
+                        <tr
+                          key={item.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                        >
+                          <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
                             {formatShortDate(item.purchaseDate)}
                           </td>
                           <td className="py-3 px-3">
-                            <p className="font-medium text-slate-900">{item.description}</p>
+                            <p className="font-medium text-slate-900 dark:text-slate-100">
+                              {item.description}
+                            </p>
                             {item.installmentTotal && (
-                              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                                 Total da compra: {formatBRL(item.totalPurchaseAmount)}
                               </p>
                             )}
                           </td>
-                          <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600">
+                          <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
                             {cat?.name ?? 'Outros'}
                           </td>
-                          <td className="whitespace-nowrap py-3 px-3 font-mono text-xs text-slate-600">
+                          <td className="whitespace-nowrap py-3 px-3 font-mono text-xs text-slate-600 dark:text-slate-400">
                             {item.installmentTotal
                               ? `${item.installmentNumber}/${item.installmentTotal}`
                               : item.recurrenceMode === 'fixed'
                                 ? 'Assinatura'
                                 : 'À vista'}
                           </td>
-                          <td className="whitespace-nowrap py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-900">
+                          <td className="whitespace-nowrap py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                             {formatBRL(item.amount)}
                           </td>
                           <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
-                            <button
-                              type="button"
-                              disabled={activeInvoice.status === 'paid'}
-                              onClick={() => {
-                                if (item.seriesId) setConfirmDeletePurchase(item);
-                                else onDeletePurchase(item.id, false);
-                              }}
-                              aria-label={`Excluir compra ${item.description}`}
-                              className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-35 disabled:cursor-not-allowed"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={activeInvoice.status === 'paid'}
+                                onClick={() => onEditPurchase(item)}
+                                aria-label={`Editar compra ${item.description}`}
+                                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={activeInvoice.status === 'paid'}
+                                onClick={() => {
+                                  if (item.seriesId) setConfirmDeletePurchase(item);
+                                  else onDeletePurchase(item.id, false);
+                                }}
+                                aria-label={`Excluir compra ${item.description}`}
+                                className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-35 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -348,71 +490,72 @@ export function CardsView({
         </>
       ) : null}
 
-      {/* Add Card Modal */}
-      {showAddCard && (
+      {/* Add / Edit Card Modal */}
+      {showCardModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-card-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-              <h3 id="add-card-title" className="text-base font-semibold text-slate-900">
-                Novo Cartão de Crédito
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4">
+              <h3 id="add-card-title" className="text-base font-semibold text-slate-900 dark:text-white">
+                {editingCard ? 'Editar Cartão de Crédito' : 'Novo Cartão de Crédito'}
               </h3>
               <button
                 type="button"
-                onClick={() => setShowAddCard(false)}
-                aria-label="Fechar cadastro de cartão"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                onClick={() => setShowCardModal(false)}
+                aria-label="Fechar modal de cartão"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateCard} className="space-y-4 px-6 py-5">
+            <form onSubmit={handleSaveCard} className="space-y-4 px-6 py-5">
               <div>
-                <label htmlFor="card-name" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="card-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Nome do cartão
                 </label>
                 <input
                   id="card-name"
                   type="text"
                   required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Ex.: Inter Black, C6 Carbon"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                  value={cardName}
+                  onChange={(e) => setCardName(e.target.value)}
+                  placeholder="Ex.: Nubank, Itaú Platinum, Inter"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="card-brand" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="card-brand" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Bandeira
                   </label>
                   <input
                     id="card-brand"
                     type="text"
-                    value={newBrand}
-                    onChange={(e) => setNewBrand(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                    value={cardBrand}
+                    onChange={(e) => setCardBrand(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label htmlFor="card-limit" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="card-limit" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Limite total (R$)
                   </label>
                   <input
                     id="card-limit"
                     type="text"
+                    inputMode="decimal"
                     required
-                    value={newLimit}
-                    onChange={(e) => setNewLimit(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                    value={cardLimit}
+                    onChange={(e) => setCardLimit(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label htmlFor="card-close" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="card-close" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Dia fechamento (1-28)
                   </label>
                   <input
@@ -420,13 +563,13 @@ export function CardsView({
                     type="number"
                     min={1}
                     max={28}
-                    value={newClosingDay}
-                    onChange={(e) => setNewClosingDay(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                    value={cardClosingDay}
+                    onChange={(e) => setCardClosingDay(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label htmlFor="card-due" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="card-due" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Dia vencimento (1-28)
                   </label>
                   <input
@@ -434,21 +577,21 @@ export function CardsView({
                     type="number"
                     min={1}
                     max={28}
-                    value={newDueDay}
-                    onChange={(e) => setNewDueDay(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                    value={cardDueDay}
+                    onChange={(e) => setCardDueDay(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div>
-                <label htmlFor="card-acc" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="card-acc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Conta padrão para pagamento da fatura
                 </label>
                 <select
                   id="card-acc"
-                  value={newAccountId}
-                  onChange={(e) => setNewAccountId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  value={cardAccountId}
+                  onChange={(e) => setCardAccountId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
                 >
                   {state.accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
@@ -457,19 +600,19 @@ export function CardsView({
                   ))}
                 </select>
               </div>
-              <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+              <div className="flex justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
                 <button
                   type="button"
-                  onClick={() => setShowAddCard(false)}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700"
+                  onClick={() => setShowCardModal(false)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
                 >
-                  Salvar Cartão
+                  {editingCard ? 'Salvar Alterações' : 'Salvar Cartão'}
                 </button>
               </div>
             </form>
@@ -477,20 +620,58 @@ export function CardsView({
         </div>
       )}
 
+      {/* Delete Card Confirmation */}
+      {confirmDeleteCard && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-card-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3 id="delete-card-title" className="text-base font-semibold text-slate-900 dark:text-white">
+              Excluir cartão de crédito
+            </h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              Excluir <strong className="text-slate-900 dark:text-slate-200">{confirmDeleteCard.name}</strong> também removerá as compras lançadas neste cartão. Deseja continuar?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteCard(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteCard(confirmDeleteCard.id);
+                  setConfirmDeleteCard(null);
+                }}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Excluir cartão
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Delete purchase series confirmation */}
       {confirmDeletePurchase && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-purchase-title"
         >
-          <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 id="delete-purchase-title" className="text-base font-semibold text-slate-900">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3 id="delete-purchase-title" className="text-base font-semibold text-slate-900 dark:text-white">
               Excluir compra parcelada
             </h3>
-            <p className="mt-2 text-xs text-slate-600">
-              <strong>{confirmDeletePurchase.description}</strong> possui outras parcelas em faturas futuras.
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              <strong className="text-slate-900 dark:text-slate-200">{confirmDeletePurchase.description}</strong> possui outras parcelas em faturas futuras.
             </p>
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -499,7 +680,7 @@ export function CardsView({
                   onDeletePurchase(confirmDeletePurchase.id, false);
                   setConfirmDeletePurchase(null);
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 Excluir apenas esta parcela
               </button>
@@ -509,14 +690,14 @@ export function CardsView({
                   onDeletePurchase(confirmDeletePurchase.id, true);
                   setConfirmDeletePurchase(null);
                 }}
-                className="w-full rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
               >
                 Excluir todas as parcelas
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeletePurchase(null)}
-                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500"
+                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400"
               >
                 Cancelar
               </button>

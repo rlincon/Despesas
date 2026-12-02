@@ -1,0 +1,395 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function parentUserExists(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthStr(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidColor(val) {
+      return val is string && val.size() >= 4 && val.size() <= 20 && val.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isOptionalValidId(data, key) {
+      return !(key in data) || isValidId(data[key]);
+    }
+
+    function isOptionalDateStr(data, key) {
+      return !(key in data) || isValidDateStr(data[key]);
+    }
+
+    function isOptionalMonthStr(data, key) {
+      return !(key in data) || isValidMonthStr(data[key]);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalStringMax(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // --- Validation Blueprints (Pillar 2) ---
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'alertLeadDays', 'dismissedAlertIds', 'initialized', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'alertLeadDays', 'dismissedAlertIds', 'initialized', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.alertLeadDays is number
+        && data.alertLeadDays >= 1
+        && data.alertLeadDays <= 30
+        && data.dismissedAlertIds is list
+        && data.dismissedAlertIds.size() <= 50
+        && (data.dismissedAlertIds.size() == 0 || (data.dismissedAlertIds[0] is string && data.dismissedAlertIds[0].size() <= 160))
+        && data.initialized is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'color', 'budget', 'kind', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'color', 'budget', 'kind', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && isValidColor(data.color)
+        && data.budget is number
+        && data.budget >= 0
+        && data.budget <= 100000000
+        && data.kind in ['expense', 'income']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccount(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'institution', 'initialBalance', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'institution', 'initialBalance', 'color', 'lastReconciledStatement', 'lastReconciledAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.institution is string
+        && data.institution.size() >= 1
+        && data.institution.size() <= 80
+        && data.initialBalance is number
+        && data.initialBalance >= -100000000
+        && data.initialBalance <= 100000000
+        && isValidColor(data.color)
+        && isOptionalNumber(data, 'lastReconciledStatement')
+        && isOptionalDateStr(data, 'lastReconciledAt')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCard(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'brand', 'limit', 'closingDay', 'dueDay', 'defaultAccountId', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'brand', 'limit', 'closingDay', 'dueDay', 'defaultAccountId', 'color', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.brand is string
+        && data.brand.size() >= 1
+        && data.brand.size() <= 40
+        && data.limit is number
+        && data.limit >= 0
+        && data.limit <= 100000000
+        && data.closingDay is number
+        && data.closingDay >= 1
+        && data.closingDay <= 28
+        && data.dueDay is number
+        && data.dueDay >= 1
+        && data.dueDay <= 28
+        && data.defaultAccountId is string
+        && data.defaultAccountId.size() <= 128
+        && (data.defaultAccountId == '' || isValidId(data.defaultAccountId))
+        && isValidColor(data.color)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll(['ownerId', 'kind', 'description', 'amount', 'date', 'categoryId', 'accountId', 'paid', 'recurrenceMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'kind', 'description', 'amount', 'date', 'categoryId', 'accountId',
+          'destinationAccountId', 'paid', 'paidAt', 'recurrenceMode', 'seriesId',
+          'installmentNumber', 'installmentTotal', 'linkedCardId', 'linkedInvoiceMonth',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.kind in ['expense', 'income', 'transfer', 'invoice_payment']
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 140
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && isValidDateStr(data.date)
+        && isValidId(data.categoryId)
+        && isValidId(data.accountId)
+        && isOptionalValidId(data, 'destinationAccountId')
+        && data.paid is bool
+        && isOptionalDateStr(data, 'paidAt')
+        && data.recurrenceMode in ['single', 'installment', 'fixed']
+        && isOptionalValidId(data, 'seriesId')
+        && isOptionalNumber(data, 'installmentNumber')
+        && isOptionalNumber(data, 'installmentTotal')
+        && isOptionalValidId(data, 'linkedCardId')
+        && isOptionalMonthStr(data, 'linkedInvoiceMonth')
+        && isOptionalStringMax(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCardPurchase(data, userId) {
+      return data.keys().hasAll(['ownerId', 'cardId', 'description', 'amount', 'totalPurchaseAmount', 'purchaseDate', 'invoiceMonth', 'categoryId', 'recurrenceMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'cardId', 'description', 'amount', 'totalPurchaseAmount',
+          'purchaseDate', 'invoiceMonth', 'categoryId', 'recurrenceMode',
+          'seriesId', 'installmentNumber', 'installmentTotal', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.cardId)
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 140
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && data.totalPurchaseAmount is number
+        && data.totalPurchaseAmount > 0
+        && data.totalPurchaseAmount <= 100000000
+        && isValidDateStr(data.purchaseDate)
+        && isValidMonthStr(data.invoiceMonth)
+        && isValidId(data.categoryId)
+        && data.recurrenceMode in ['single', 'installment', 'fixed']
+        && isOptionalValidId(data, 'seriesId')
+        && isOptionalNumber(data, 'installmentNumber')
+        && isOptionalNumber(data, 'installmentTotal')
+        && isOptionalStringMax(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaidInvoice(data, userId) {
+      return data.keys().hasAll(['ownerId', 'cardId', 'invoiceMonth', 'amount', 'paidAt', 'accountId', 'transactionId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'cardId', 'invoiceMonth', 'amount', 'paidAt', 'accountId', 'transactionId', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.cardId)
+        && isValidMonthStr(data.invoiceMonth)
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && isValidDateStr(data.paidAt)
+        && isValidId(data.accountId)
+        && isValidId(data.transactionId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['alertLeadDays', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['dismissedAlertIds', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['initialized', 'dismissedAlertIds', 'updatedAt'])
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /categories/{categoryId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(categoryId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'budget', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(categoryId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /accounts/{accountId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(accountId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(accountId)
+          && isValidAccount(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(accountId)
+          && isValidAccount(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'institution', 'initialBalance', 'color', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['initialBalance', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['lastReconciledStatement', 'lastReconciledAt', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(accountId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /cards/{cardId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(cardId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(cardId)
+          && isValidCard(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(cardId)
+          && isValidCard(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'brand', 'limit', 'closingDay', 'dueDay', 'defaultAccountId', 'color', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(cardId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && (!('destinationAccountId' in incoming()) || existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().destinationAccountId)));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['paid', 'paidAt', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['paid', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'date', 'categoryId', 'accountId', 'paid', 'paidAt', 'notes', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'date', 'categoryId', 'accountId', 'paid', 'notes', 'updatedAt'])
+          )
+          && parentUserExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /cardPurchases/{purchaseId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(purchaseId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(purchaseId)
+          && isValidCardPurchase(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(purchaseId)
+          && isValidCardPurchase(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'totalPurchaseAmount', 'purchaseDate', 'invoiceMonth', 'categoryId', 'notes', 'updatedAt'])
+          )
+          && parentUserExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(purchaseId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /paidInvoices/{paidInvoiceId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(paidInvoiceId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(paidInvoiceId)
+          && isValidPaidInvoice(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId))
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$(incoming().transactionId));
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(paidInvoiceId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

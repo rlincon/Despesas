@@ -6,28 +6,49 @@ import { Layout } from './components/Layout';
 import { OverviewView } from './components/OverviewView';
 import { PayInvoiceModal } from './components/PayInvoiceModal';
 import { ReportsView } from './components/ReportsView';
+import { SignInScreen } from './components/SignInScreen';
 import { TransactionModal, type LaunchMode } from './components/TransactionModal';
+import { useAppPreferences } from './hooks/useTheme';
 import { useFinanceStore } from './store/useFinanceStore';
-import type { CardInvoiceSummary, NavTab, SmartAlert } from './types/finance';
+import type {
+  CardInvoiceSummary,
+  CardPurchase,
+  NavTab,
+  SmartAlert,
+  Transaction,
+} from './types/finance';
 import { getCardInvoiceSummary, getDueDateAlerts } from './utils/finance';
-import { addMonthsToMonthKey, buildClampedDate, formatFullDate, getMonthKeyFromDate } from './utils/format';
+import {
+  addMonthsToMonthKey,
+  buildClampedDate,
+  formatFullDate,
+  getMonthKeyFromDate,
+} from './utils/format';
 
 export default function App() {
   const store = useFinanceStore();
+  const { theme, toggleTheme, hideValues, toggleHideValues } = useAppPreferences();
   const { state, referenceDate } = store;
 
   const currentMonthKey = getMonthKeyFromDate(referenceDate);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [monthKey, setMonthKey] = useState<string>(currentMonthKey);
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(
-    state.cards[0]?.id ?? null,
-  );
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
 
   // Modals state
   const [launchOpen, setLaunchOpen] = useState(false);
   const [launchMode, setLaunchMode] = useState<LaunchMode>('account_expense');
   const [launchCardId, setLaunchCardId] = useState<string | undefined>(undefined);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [editingPurchase, setEditingPurchase] = useState<CardPurchase | null>(null);
   const [invoiceToPay, setInvoiceToPay] = useState<CardInvoiceSummary | null>(null);
+
+  const effectiveSelectedCardId = useMemo(() => {
+    if (selectedCardId && state.cards.some((c) => c.id === selectedCardId)) {
+      return selectedCardId;
+    }
+    return state.cards[0]?.id ?? null;
+  }, [selectedCardId, state.cards]);
 
   const alerts = useMemo(
     () => getDueDateAlerts(state, referenceDate),
@@ -40,9 +61,32 @@ export default function App() {
   }, [monthKey, currentMonthKey, referenceDate]);
 
   function openLaunchModal(mode: LaunchMode = 'account_expense', cardId?: string) {
+    setEditingTransaction(null);
+    setEditingPurchase(null);
     setLaunchMode(mode);
     setLaunchCardId(cardId);
     setLaunchOpen(true);
+  }
+
+  function openEditTransaction(tx: Transaction) {
+    setEditingPurchase(null);
+    setEditingTransaction(tx);
+    setLaunchMode(tx.kind === 'income' ? 'income' : 'account_expense');
+    setLaunchOpen(true);
+  }
+
+  function openEditPurchase(purchase: CardPurchase) {
+    setEditingTransaction(null);
+    setEditingPurchase(purchase);
+    setLaunchMode('card_purchase');
+    setLaunchCardId(purchase.cardId);
+    setLaunchOpen(true);
+  }
+
+  function closeLaunchModal() {
+    setLaunchOpen(false);
+    setEditingTransaction(null);
+    setEditingPurchase(null);
   }
 
   function handleAlertAction(alert: SmartAlert) {
@@ -68,6 +112,52 @@ export default function App() {
     }
   }
 
+  // Wait for Firebase Auth initialization
+  if (!store.authReady) {
+    return (
+      <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <p className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+            ClaraFluxo
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Verificando conexão com o Firebase...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Require Google Sign-In or explicit local-only mode before rendering data
+  if (!store.user && !store.localMode) {
+    return (
+      <SignInScreen
+        loading={store.authLoading}
+        authError={store.authError}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSignInGoogle={store.signInWithGoogle}
+        onContinueLocal={store.enterLocalMode}
+      />
+    );
+  }
+
+  // Loading initial cloud data after authentication
+  if (store.isCloudMode && store.dataLoading) {
+    return (
+      <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <p className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+            ClaraFluxo
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Carregando seus dados sincronizados...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <Layout
@@ -78,28 +168,48 @@ export default function App() {
         alerts={alerts}
         alertLeadDays={state.alertSettings.leadDays}
         dismissedAlertsCount={state.alertSettings.dismissedIds.length}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onSelectTab={setActiveTab}
         onPrevMonth={() => setMonthKey((m) => addMonthsToMonthKey(m, -1))}
         onNextMonth={() => setMonthKey((m) => addMonthsToMonthKey(m, 1))}
         onCurrentMonth={() => setMonthKey(currentMonthKey)}
         onOpenNewLaunch={() =>
-          openLaunchModal(activeTab === 'cards' ? 'card_purchase' : 'account_expense', selectedCardId ?? undefined)
+          openLaunchModal(
+            activeTab === 'cards' && state.cards.length > 0 ? 'card_purchase' : 'account_expense',
+            effectiveSelectedCardId ?? undefined,
+          )
         }
         onAlertAction={handleAlertAction}
         onDismissAlert={store.dismissAlert}
         onChangeLeadDays={store.setAlertLeadDays}
         onRestoreAlerts={store.restoreDismissedAlerts}
-        onResetDemo={() => {
-          store.resetDemoData();
+        userEmail={store.user?.email}
+        isCloudMode={store.isCloudMode}
+        onSignInGoogle={store.signInWithGoogle}
+        onSignOut={store.signOutUser}
+        onClearAllData={() => {
+          store.clearAllData();
           setMonthKey(currentMonthKey);
         }}
       >
+        {store.syncError && (
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+          >
+            {store.syncError}
+          </div>
+        )}
+
         {activeTab === 'overview' && (
           <OverviewView
             state={state}
             monthKey={monthKey}
             referenceDate={referenceDate}
             alerts={alerts}
+            hideValues={hideValues}
+            onToggleHideValues={toggleHideValues}
             onSelectMonth={setMonthKey}
             onNavigate={setActiveTab}
             onOpenLaunch={openLaunchModal}
@@ -115,6 +225,7 @@ export default function App() {
             monthKey={monthKey}
             referenceDate={referenceDate}
             onOpenLaunch={(mode) => openLaunchModal(mode)}
+            onEditTransaction={openEditTransaction}
             onTogglePaid={store.toggleTransactionPaid}
             onDeleteTransaction={store.deleteTransaction}
             onOpenPayInvoice={setInvoiceToPay}
@@ -131,13 +242,16 @@ export default function App() {
             state={state}
             monthKey={monthKey}
             referenceDate={referenceDate}
-            selectedCardId={selectedCardId}
+            selectedCardId={effectiveSelectedCardId}
             onSelectCard={setSelectedCardId}
             onOpenNewPurchase={(cardId) => openLaunchModal('card_purchase', cardId)}
+            onEditPurchase={openEditPurchase}
             onOpenPayInvoice={setInvoiceToPay}
             onReopenInvoice={store.reopenCardInvoice}
             onDeletePurchase={store.deleteCardPurchase}
             onAddCard={store.addCard}
+            onUpdateCard={store.updateCard}
+            onDeleteCard={store.deleteCard}
           />
         )}
 
@@ -147,6 +261,8 @@ export default function App() {
             monthKey={monthKey}
             referenceDate={referenceDate}
             onAddAccount={store.addAccount}
+            onUpdateAccount={store.updateAccount}
+            onDeleteAccount={store.deleteAccount}
             onUpdateReconciliation={store.updateAccountReconciliation}
             onAddTransfer={store.addTransaction}
             onGoToExpenses={() => setActiveTab('expenses')}
@@ -169,15 +285,19 @@ export default function App() {
         open={launchOpen}
         initialMode={launchMode}
         initialCardId={launchCardId}
+        editingTransaction={editingTransaction}
+        editingPurchase={editingPurchase}
         defaultDate={defaultLaunchDate}
         categories={state.categories}
         accounts={state.accounts}
         cards={state.cards}
         cardPurchases={state.cardPurchases}
         paidInvoices={state.paidInvoices}
-        onClose={() => setLaunchOpen(false)}
+        onClose={closeLaunchModal}
         onAddTransaction={store.addTransaction}
+        onUpdateTransaction={store.updateTransaction}
         onAddCardPurchase={store.addCardPurchase}
+        onUpdateCardPurchase={store.updateCardPurchase}
       />
 
       <PayInvoiceModal

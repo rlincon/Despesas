@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react';
 import {
   Check,
   CreditCard as CreditCardIcon,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
-import type { AppState, CardInvoiceSummary, MonthLedgerRow } from '../types/finance';
+import type { AppState, CardInvoiceSummary, MonthLedgerRow, Transaction } from '../types/finance';
 import { getCardInvoiceSummary, getMonthLedgerRows } from '../utils/finance';
 import { formatBRL, formatMonthLong, formatShortDate } from '../utils/format';
 import type { LaunchMode } from './TransactionModal';
@@ -19,6 +20,7 @@ interface ExpensesViewProps {
   monthKey: string;
   referenceDate: string;
   onOpenLaunch: (mode: LaunchMode) => void;
+  onEditTransaction: (tx: Transaction) => void;
   onTogglePaid: (txId: string) => void;
   onDeleteTransaction: (txId: string, deleteSeries: boolean) => void;
   onOpenPayInvoice: (invoice: CardInvoiceSummary) => void;
@@ -31,6 +33,7 @@ export function ExpensesView({
   monthKey,
   referenceDate,
   onOpenLaunch,
+  onEditTransaction,
   onTogglePaid,
   onDeleteTransaction,
   onOpenPayInvoice,
@@ -97,65 +100,69 @@ export function ExpensesView({
 
   function getStatusLabel(row: MonthLedgerRow): { text: string; className: string } {
     if (row.paid) {
-      return { text: 'Conciliado', className: 'text-emerald-700 font-medium' };
+      return { text: 'Conciliado', className: 'text-emerald-600 dark:text-emerald-400 font-medium' };
     }
     if (row.source === 'card_invoice') {
       if (row.invoiceStatus === 'overdue') {
-        return { text: 'Fatura vencida', className: 'text-red-600 font-medium' };
+        return { text: 'Fatura vencida', className: 'text-rose-600 dark:text-rose-400 font-medium' };
       }
       if (row.invoiceStatus === 'closed') {
-        return { text: 'Fatura fechada', className: 'text-amber-700 font-medium' };
+        return { text: 'Fatura fechada', className: 'text-amber-600 dark:text-amber-400 font-medium' };
       }
-      return { text: 'Fatura aberta', className: 'text-slate-600' };
+      return { text: 'Fatura aberta', className: 'text-slate-600 dark:text-slate-400' };
     }
     if (row.kind === 'income') {
-      return { text: 'Previsto', className: 'text-slate-500' };
+      return { text: 'Previsto', className: 'text-slate-500 dark:text-slate-400' };
     }
     if (row.date < referenceDate) {
-      return { text: 'Vencido', className: 'text-red-600 font-medium' };
+      return { text: 'Vencido', className: 'text-rose-600 dark:text-rose-400 font-medium' };
     }
     if (row.date === referenceDate) {
-      return { text: 'Vence hoje', className: 'text-amber-700 font-medium' };
+      return { text: 'Vence hoje', className: 'text-amber-600 dark:text-amber-400 font-medium' };
     }
-    return { text: 'A pagar', className: 'text-slate-600' };
+    return { text: 'A pagar', className: 'text-slate-600 dark:text-slate-400' };
   }
 
   return (
     <div className="space-y-6">
       {/* Month Totals Strip */}
-      <section className="grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-        <div className="p-4">
-          <p className="text-xs text-slate-500">Entradas no mês</p>
-          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-700">
+      <section className="grid grid-cols-2 divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Entradas no mês</p>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
             +{formatBRL(totals.incomes)}
           </p>
         </div>
-        <div className="p-4 border-l border-slate-200 lg:border-l-0">
-          <p className="text-xs text-slate-500">Despesas diretas</p>
-          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900">
+        <div className="p-4 sm:p-5 border-l border-slate-200 dark:border-slate-800 lg:border-l-0">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Despesas diretas</p>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
             -{formatBRL(totals.directExpenses)}
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs text-slate-500">Faturas de cartão</p>
-          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-amber-700">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Faturas de cartão</p>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">
             -{formatBRL(totals.invoices)}
           </p>
         </div>
-        <div className="p-4 border-l border-slate-200 lg:border-l-0">
-          <p className="text-xs text-slate-500">Conciliado · Pendente</p>
-          <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-900">
-            <span className="text-emerald-700">{formatBRL(totals.paidOutflows)}</span>
-            <span className="mx-1.5 text-slate-300">/</span>
-            <span className="text-slate-600">{formatBRL(totals.pendingOutflows)}</span>
+        <div className="p-4 sm:p-5 border-l border-slate-200 dark:border-slate-800 lg:border-l-0">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Conciliado · Pendente</p>
+          <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            <span className="text-emerald-700 dark:text-emerald-400">
+              {formatBRL(totals.paidOutflows)}
+            </span>
+            <span className="mx-1.5 text-slate-300 dark:text-slate-700">/</span>
+            <span className="text-slate-600 dark:text-slate-400">
+              {formatBRL(totals.pendingOutflows)}
+            </span>
           </p>
         </div>
       </section>
 
-      {/* Filter & Search Toolbar */}
-      <section className="rounded-xl border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+      {/* Filter & Search Toolbar + Ledger */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900/90 p-1">
             {[
               { id: 'all' as const, label: 'Todos' },
               { id: 'pending' as const, label: 'A Pagar' },
@@ -168,8 +175,8 @@ export function ExpensesView({
                 onClick={() => setFilter(item.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   filter === item.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 {item.label}
@@ -189,7 +196,7 @@ export function ExpensesView({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Buscar lançamento..."
                 aria-label="Buscar lançamento por descrição ou categoria"
-                className="w-48 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                className="w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
               />
             </div>
 
@@ -197,7 +204,7 @@ export function ExpensesView({
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
               aria-label="Filtrar por categoria"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
             >
               <option value="all">Todas categorias</option>
               {state.categories.map((cat) => (
@@ -211,7 +218,7 @@ export function ExpensesView({
               value={accountFilter}
               onChange={(e) => setAccountFilter(e.target.value)}
               aria-label="Filtrar por conta corrente"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-teal-600 focus:outline-none"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
             >
               <option value="all">Todas contas</option>
               {state.accounts.map((acc) => (
@@ -226,16 +233,16 @@ export function ExpensesView({
         {/* Ledger Table */}
         {filteredRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <p className="text-sm font-medium text-slate-800">
+            <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
               Nenhum lançamento encontrado em {formatMonthLong(monthKey)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Ajuste os filtros ou registre uma nova despesa ou receita neste mês.
             </p>
             <button
               type="button"
               onClick={() => onOpenLaunch('account_expense')}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Novo Lançamento
@@ -245,7 +252,7 @@ export function ExpensesView({
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 pl-5 pr-3">Data</th>
                   <th className="py-3 px-3">Descrição</th>
                   <th className="py-3 px-3">Categoria</th>
@@ -255,7 +262,7 @@ export function ExpensesView({
                   <th className="py-3 pl-3 pr-5 text-right">Ações</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
                 {filteredRows.map((row) => {
                   const category = state.categories.find((c) => c.id === row.categoryId);
                   const account = state.accounts.find((a) => a.id === row.accountId);
@@ -263,26 +270,32 @@ export function ExpensesView({
                   const isInvoice = row.kind === 'invoice_payment';
 
                   return (
-                    <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600">
+                    <tr
+                      key={row.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
                         {formatShortDate(row.date)}
                       </td>
 
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2">
                           {isInvoice && (
-                            <CreditCardIcon className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                            <CreditCardIcon
+                              className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400 shrink-0"
+                              aria-hidden="true"
+                            />
                           )}
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
                             {row.description}
                             {row.installmentTotal ? (
-                              <span className="ml-1.5 font-mono text-xs font-normal text-slate-500">
+                              <span className="ml-1.5 font-mono text-xs font-normal text-slate-500 dark:text-slate-400">
                                 ({row.installmentNumber}/{row.installmentTotal})
                               </span>
                             ) : null}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                           {row.source === 'card_invoice' && row.cardId ? (
                             <>
                               <span>
@@ -293,7 +306,7 @@ export function ExpensesView({
                               <button
                                 type="button"
                                 onClick={() => onGoToCard(row.cardId!)}
-                                className="text-teal-700 hover:underline"
+                                className="text-emerald-700 dark:text-emerald-400 hover:underline"
                               >
                                 Ver detalhes da fatura
                               </button>
@@ -310,11 +323,11 @@ export function ExpensesView({
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600">
+                      <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
                         {category?.name ?? 'Outros'}
                       </td>
 
-                      <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600">
+                      <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600 dark:text-slate-400">
                         {account?.name ?? '—'}
                       </td>
 
@@ -324,7 +337,9 @@ export function ExpensesView({
 
                       <td
                         className={`whitespace-nowrap py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums ${
-                          row.kind === 'income' ? 'text-emerald-700' : 'text-slate-900'
+                          row.kind === 'income'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
                         {row.kind === 'income' ? '+' : '-'}
@@ -351,7 +366,7 @@ export function ExpensesView({
                                 }
                               }}
                               aria-label={`Pagar ${row.description}`}
-                              className="rounded-md border border-teal-700 bg-teal-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-800 transition-colors"
+                              className="rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-xs font-medium text-white transition-colors"
                             >
                               Pagar fatura
                             </button>
@@ -360,7 +375,7 @@ export function ExpensesView({
                               type="button"
                               onClick={() => onReopenInvoice(row.cardId!, row.invoiceMonth!)}
                               aria-label={`Estornar pagamento de ${row.description}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                             >
                               <RotateCcw className="h-3 w-3" aria-hidden="true" />
                               Estornar
@@ -377,13 +392,23 @@ export function ExpensesView({
                                 }
                                 className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                                   row.paid
-                                    ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                                    : 'border-slate-300 bg-white text-slate-800 hover:border-teal-600 hover:text-teal-700'
+                                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400'
                                 }`}
                               >
                                 <Check className="h-3 w-3" aria-hidden="true" />
                                 {row.paid ? 'Desfazer' : 'Conciliar'}
                               </button>
+                              {row.transactionRef && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditTransaction(row.transactionRef!)}
+                                  aria-label={`Editar ${row.description}`}
+                                  className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -394,7 +419,7 @@ export function ExpensesView({
                                   }
                                 }}
                                 aria-label={`Excluir ${row.description}`}
-                                className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                                className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -414,17 +439,17 @@ export function ExpensesView({
       {/* Series delete confirmation dialog */}
       {confirmDeleteRow && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-series-title"
         >
-          <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 id="delete-series-title" className="text-base font-semibold text-slate-900">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3 id="delete-series-title" className="text-base font-semibold text-slate-900 dark:text-white">
               Excluir lançamento repetido
             </h3>
-            <p className="mt-2 text-xs text-slate-600">
-              <strong>{confirmDeleteRow.description}</strong> faz parte de uma série recorrente ou parcelada. O que deseja excluir?
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              <strong className="text-slate-900 dark:text-slate-200">{confirmDeleteRow.description}</strong> faz parte de uma série recorrente ou parcelada. O que deseja excluir?
             </p>
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -433,7 +458,7 @@ export function ExpensesView({
                   onDeleteTransaction(confirmDeleteRow.id, false);
                   setConfirmDeleteRow(null);
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 Excluir apenas este mês
               </button>
@@ -443,14 +468,14 @@ export function ExpensesView({
                   onDeleteTransaction(confirmDeleteRow.id, true);
                   setConfirmDeleteRow(null);
                 }}
-                className="w-full rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
               >
                 Excluir todas as parcelas/repetições
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteRow(null)}
-                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
+                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
               >
                 Cancelar
               </button>

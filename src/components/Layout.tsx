@@ -4,15 +4,21 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   CreditCard as CreditCardIcon,
   Landmark,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
+  Moon,
   Plus,
   ReceiptText,
-  RotateCcw,
+  Sun,
+  Trash2,
   X,
 } from 'lucide-react';
+import type { ThemeMode } from '../hooks/useTheme';
 import type { NavTab, SmartAlert } from '../types/finance';
 import { formatBRL, formatMonthLong } from '../utils/format';
 
@@ -32,6 +38,8 @@ interface LayoutProps {
   alerts: SmartAlert[];
   alertLeadDays: number;
   dismissedAlertsCount: number;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onSelectTab: (tab: NavTab) => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
@@ -41,7 +49,11 @@ interface LayoutProps {
   onDismissAlert: (alertId: string) => void;
   onChangeLeadDays: (days: number) => void;
   onRestoreAlerts: () => void;
-  onResetDemo: () => void;
+  userEmail?: string | null;
+  isCloudMode: boolean;
+  onSignInGoogle: () => void;
+  onSignOut: () => void;
+  onClearAllData: () => void;
   children: React.ReactNode;
 }
 
@@ -53,6 +65,8 @@ export function Layout({
   alerts,
   alertLeadDays,
   dismissedAlertsCount,
+  theme,
+  onToggleTheme,
   onSelectTab,
   onPrevMonth,
   onNextMonth,
@@ -62,11 +76,16 @@ export function Layout({
   onDismissAlert,
   onChangeLeadDays,
   onRestoreAlerts,
-  onResetDemo,
+  userEmail,
+  isCloudMode,
+  onSignInGoogle,
+  onSignOut,
+  onClearAllData,
   children,
 }: LayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
@@ -83,20 +102,107 @@ export function Layout({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [alertsOpen]);
 
+  const renderSidebarFooter = (isMobile = false) => (
+    <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-4 space-y-3">
+      {/* Theme Toggle */}
+      <button
+        type="button"
+        onClick={onToggleTheme}
+        aria-label={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+        className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+      >
+        <span className="inline-flex items-center gap-2">
+          {theme === 'dark' ? (
+            <Moon className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+          ) : (
+            <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+          )}
+          <span>{theme === 'dark' ? 'Tema escuro' : 'Tema claro'}</span>
+        </span>
+        <span className="text-[11px] text-slate-400 dark:text-slate-500">Trocar</span>
+      </button>
+
+      {/* Firebase / Account Status */}
+      {isCloudMode ? (
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Sincronizado no Firebase</span>
+          </div>
+          {userEmail && (
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400" title={userEmail}>
+              {userEmail}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) setMobileMenuOpen(false);
+              onSignOut();
+            }}
+            className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Sair da conta
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-1.5 pt-1">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Modo local (apenas este dispositivo)
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) setMobileMenuOpen(false);
+              onSignInGoogle();
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors"
+          >
+            <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+            Entrar com Google (Firebase)
+          </button>
+        </div>
+      )}
+
+      <div className="border-t border-slate-100 dark:border-slate-800/80 pt-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (isMobile) setMobileMenuOpen(false);
+            setConfirmClearOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          Zerar todos os dados
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+    <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
-        <div className="flex h-16 items-center px-6 border-b border-slate-200">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0D1321]">
+        <div className="flex h-16 items-center px-6 border-b border-slate-200 dark:border-slate-800/90">
           <a
             href="#overview"
             onClick={(e) => {
               e.preventDefault();
               onSelectTab('overview');
             }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap"
+            className="flex items-center gap-2.5 whitespace-nowrap"
           >
-            ClaraFluxo
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 dark:bg-emerald-500/15 border border-emerald-500/30 text-white dark:text-emerald-400 shrink-0">
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                <path d="M4 16l5-5 4 4 7-8" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M16 7h4v4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+              ClaraFluxo
+            </span>
           </a>
         </div>
 
@@ -112,12 +218,16 @@ export function Layout({
                 aria-current={isActive ? 'page' : undefined}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <Icon
-                  className={`h-4 w-4 shrink-0 ${isActive ? 'text-teal-700' : 'text-slate-400'}`}
+                  className={`h-4 w-4 shrink-0 ${
+                    isActive
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
                   aria-hidden="true"
                 />
                 <span>{item.label}</span>
@@ -126,33 +236,34 @@ export function Layout({
           })}
         </nav>
 
-        <div className="border-t border-slate-200 px-4 py-4">
-          <button
-            type="button"
-            onClick={onResetDemo}
-            className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 transition-colors"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Restaurar dados de exemplo
-          </button>
-        </div>
+        {renderSidebarFooter(false)}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 w-64 bg-white shadow-xl flex flex-col">
-            <div className="flex h-14 items-center justify-between px-5 border-b border-slate-200">
-              <span className="text-base font-bold tracking-tight text-slate-900">ClaraFluxo</span>
+          <aside className="fixed inset-y-0 left-0 w-64 bg-white dark:bg-[#0D1321] border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+            <div className="flex h-14 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 dark:bg-emerald-500/15 border border-emerald-500/30 text-white dark:text-emerald-400">
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                    <path d="M4 16l5-5 4 4 7-8" strokeLinecap="round" strokeLinejoin="round" />
+                    <path d="M16 7h4v4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                  ClaraFluxo
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Fechar menu de navegação"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -170,7 +281,9 @@ export function Layout({
                       setMobileMenuOpen(false);
                     }}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
-                      isActive ? 'bg-teal-50 text-teal-800' : 'text-slate-600 hover:bg-slate-50'
+                      isActive
+                        ? 'bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -179,19 +292,7 @@ export function Layout({
                 );
               })}
             </nav>
-            <div className="border-t border-slate-200 px-4 py-4">
-              <button
-                type="button"
-                onClick={() => {
-                  onResetDemo();
-                  setMobileMenuOpen(false);
-                }}
-                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                Restaurar dados de exemplo
-              </button>
-            </div>
+            {renderSidebarFooter(true)}
           </aside>
         </div>
       )}
@@ -199,22 +300,24 @@ export function Layout({
       {/* Main Content Shell */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Bar Contract: Breadcrumb on left, functional Alerts + 1 Primary CTA on right */}
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 sm:px-8 backdrop-blur-xs">
+        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0B101D]/90 px-4 sm:px-8 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menu de navegação"
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="rounded-lg p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400">ClaraFluxo</span>
-              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+              <span className="hidden sm:inline text-slate-400 dark:text-slate-500">ClaraFluxo</span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
                 /
               </span>
-              <h1 className="font-semibold text-slate-900 truncate">{activeNav.label}</h1>
+              <h1 className="font-semibold text-slate-900 dark:text-slate-50 truncate">
+                {activeNav.label}
+              </h1>
             </div>
           </div>
 
@@ -226,12 +329,12 @@ export function Layout({
                 onClick={() => setAlertsOpen((o) => !o)}
                 aria-expanded={alertsOpen}
                 aria-label={`Abrir notificações de vencimentos (${alerts.length} alertas)`}
-                className="relative inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                className="relative inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
-                <Bell className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                <Bell className="h-4 w-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
                 <span className="hidden sm:inline">Alertas</span>
                 {alerts.length > 0 && (
-                  <span className="font-mono text-xs font-semibold tabular-nums text-amber-700">
+                  <span className="font-mono text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                     ({alerts.length})
                   </span>
                 )}
@@ -239,21 +342,21 @@ export function Layout({
 
               {alertsOpen && (
                 <div
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-200 bg-white shadow-xl z-40"
+                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl z-40"
                   role="region"
                   aria-label="Central de notificações de vencimentos"
                 >
-                  <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                    <span className="text-xs font-semibold text-slate-900">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
                       Notificações de Vencimentos
                     </span>
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                       <label htmlFor="lead-days-select">Avisar</label>
                       <select
                         id="lead-days-select"
                         value={alertLeadDays}
                         onChange={(e) => onChangeLeadDays(Number(e.target.value))}
-                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs text-slate-800"
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-xs text-slate-800 dark:text-slate-200"
                       >
                         <option value={3}>3 dias antes</option>
                         <option value={5}>5 dias antes</option>
@@ -264,23 +367,23 @@ export function Layout({
                   </div>
 
                   {alerts.length === 0 ? (
-                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                    <div className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
                       Nenhum vencimento crítico nos próximos {alertLeadDays} dias.
                     </div>
                   ) : (
-                    <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
                       {alerts.map((alert) => (
                         <li key={alert.id} className="px-4 py-3 space-y-1.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-900 truncate">
+                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                                 <span
                                   className={
                                     alert.severity === 'overdue'
-                                      ? 'text-red-600'
+                                      ? 'text-rose-600 dark:text-rose-400'
                                       : alert.severity === 'warning'
-                                        ? 'text-amber-700'
-                                        : 'text-teal-700'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
                                   }
                                 >
                                   {alert.severity === 'overdue'
@@ -294,13 +397,15 @@ export function Layout({
                                 {' · '}
                                 {alert.title}
                               </p>
-                              <p className="text-[11px] text-slate-500 mt-0.5">{alert.detail}</p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {alert.detail}
+                              </p>
                             </div>
                             <button
                               type="button"
                               onClick={() => onDismissAlert(alert.id)}
                               aria-label={`Dispensar notificação ${alert.title}`}
-                              className="p-0.5 text-slate-400 hover:text-slate-700"
+                              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -308,7 +413,7 @@ export function Layout({
 
                           <div className="flex items-center justify-between pt-1">
                             {alert.amount !== undefined ? (
-                              <span className="font-mono text-xs font-semibold tabular-nums text-slate-800">
+                              <span className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
                                 {formatBRL(alert.amount)}
                               </span>
                             ) : (
@@ -320,7 +425,7 @@ export function Layout({
                                 onAlertAction(alert);
                                 setAlertsOpen(false);
                               }}
-                              className="text-xs font-semibold text-teal-700 hover:underline"
+                              className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                             >
                               {alert.actionType === 'pay_transaction'
                                 ? 'Pagar agora'
@@ -335,11 +440,11 @@ export function Layout({
                   )}
 
                   {dismissedAlertsCount > 0 && (
-                    <div className="border-t border-slate-200 px-4 py-2 text-right">
+                    <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-2 text-right">
                       <button
                         type="button"
                         onClick={onRestoreAlerts}
-                        className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                        className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                       >
                         Restaurar {dismissedAlertsCount} alertas dispensados
                       </button>
@@ -354,7 +459,7 @@ export function Layout({
               type="button"
               onClick={onOpenNewLaunch}
               aria-label="Novo Lançamento"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span className="sm:hidden">Lançar</span>
@@ -366,17 +471,17 @@ export function Layout({
         {/* Workspace Toolbar: Month Navigator */}
         <main className="flex-1 px-4 py-6 sm:px-8 max-w-[1280px] w-full mx-auto">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-1">
               <button
                 type="button"
                 onClick={onPrevMonth}
                 aria-label="Mês anterior"
-                className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                className="rounded-lg p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span
-                className="min-w-[150px] text-center text-sm font-semibold text-slate-900 px-2"
+                className="min-w-[154px] text-center text-sm font-semibold text-slate-900 dark:text-slate-100 px-2"
                 data-testid="active-month-label"
               >
                 {formatMonthLong(monthKey)}
@@ -385,21 +490,21 @@ export function Layout({
                 type="button"
                 onClick={onNextMonth}
                 aria-label="Próximo mês"
-                className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                className="rounded-lg p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
 
             {isCurrentMonth ? (
-              <span className="text-xs text-slate-500 whitespace-nowrap">
+              <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 Mês atual · Referência {referenceDateLabel}
               </span>
             ) : (
               <button
                 type="button"
                 onClick={onCurrentMonth}
-                className="text-xs font-medium text-teal-700 hover:underline transition-colors whitespace-nowrap"
+                className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline transition-colors whitespace-nowrap"
               >
                 Voltar para mês atual
               </button>
@@ -409,6 +514,45 @@ export function Layout({
           {children}
         </main>
       </div>
+
+      {/* Confirm clear all data modal */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-data-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3 id="clear-data-title" className="text-base font-semibold text-slate-900 dark:text-white">
+              Zerar todos os dados?
+            </h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Esta ação apaga todos os lançamentos, compras no cartão, cartões e contas extras, deixando apenas uma conta principal com saldo inicial em{' '}
+              <strong className="font-mono text-slate-900 dark:text-slate-200">R$ 0,00</strong>.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearAllData();
+                  setConfirmClearOpen(false);
+                }}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
+              >
+                Confirmar e zerar tudo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

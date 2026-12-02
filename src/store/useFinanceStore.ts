@@ -1,27 +1,82 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import type {
   AppState,
   BankAccount,
+  CardPurchase,
   Category,
   CreditCard,
+  PaidInvoice,
   RecurrenceMode,
+  Transaction,
   TransactionKind,
 } from '../types/finance';
-import { createSeedState, DEFAULT_REFERENCE_DATE } from '../data/seedData';
 import {
+  createDefaultCategories,
+  createDefaultZeroedAccount,
+  createZeroedState,
+} from '../data/seedData';
+import {
+  computeInvoiceMonth,
   createCardPurchaseSeries,
   createTransactionSeries,
   getCardInvoiceSummary,
   INVOICE_CATEGORY_ID,
 } from '../utils/finance';
-import { roundCents } from '../utils/format';
+import { getTodayISO, roundCents } from '../utils/format';
 
-const STORAGE_KEY = 'clarafluxo_state_v1';
+const LOCAL_STORAGE_KEY = 'clarafluxo_state_v2';
+const LOCAL_MODE_KEY = 'clarafluxo_local_mode';
 
-function loadInitialState(): AppState {
+function sanitizeString(value: string, maxLen: number, fallback = ''): string {
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  return trimmed.slice(0, maxLen);
+}
+
+function sanitizeColor(value: string): string {
+  return /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : '#0F766E';
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+function loadLocalState(): AppState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createSeedState();
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return createZeroedState();
     const parsed = JSON.parse(raw) as AppState;
     if (
       !parsed ||
@@ -30,11 +85,23 @@ function loadInitialState(): AppState {
       !Array.isArray(parsed.transactions) ||
       !Array.isArray(parsed.cardPurchases)
     ) {
-      return createSeedState();
+      return createZeroedState();
     }
     return parsed;
   } catch {
-    return createSeedState();
+    return createZeroedState();
+  }
+}
+
+function getInitialLocalMode(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('local') === '1' || params.get('autostart') === '1') {
+      return true;
+    }
+    return window.localStorage.getItem(LOCAL_MODE_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -53,6 +120,16 @@ export interface AddTransactionPayload {
   notes?: string;
 }
 
+export interface UpdateTransactionPayload {
+  description: string;
+  amount: number;
+  date: string;
+  categoryId: string;
+  accountId: string;
+  paid: boolean;
+  notes?: string;
+}
+
 export interface AddCardPurchasePayload {
   cardId: string;
   description: string;
@@ -65,149 +142,776 @@ export interface AddCardPurchasePayload {
   notes?: string;
 }
 
+export interface UpdateCardPurchasePayload {
+  description: string;
+  amount: number;
+  purchaseDate: string;
+  categoryId: string;
+  notes?: string;
+}
+
+export interface UpdateAccountPayload {
+  name: string;
+  institution: string;
+  initialBalance: number;
+  color?: string;
+}
+
+export interface UpdateCardPayload {
+  name: string;
+  brand: string;
+  limit: number;
+  closingDay: number;
+  dueDay: number;
+  defaultAccountId: string;
+  color?: string;
+}
+
 export function useFinanceStore() {
-  const [state, setState] = useState<AppState>(() => loadInitialState());
-  const referenceDate = DEFAULT_REFERENCE_DATE;
+  const referenceDate = getTodayISO();
 
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [localMode, setLocalMode] = useState<boolean>(() => getInitialLocalMode());
+  const [dataLoading, setDataLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [state, setState] = useState<AppState>(() => loadLocalState());
+
+  const isCloudMode = Boolean(user && !localMode);
+
+  // Persist local mode state
   useEffect(() => {
+    if (!localMode) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // ignore quota errors
+      // ignore quota
     }
-  }, [state]);
+  }, [state, localMode]);
 
-  const addTransaction = useCallback((payload: AddTransactionPayload) => {
-    const idPrefix = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const entries = createTransactionSeries({
-      idPrefix,
-      ...payload,
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      if (nextUser) {
+        setLocalMode(false);
+        try {
+          window.localStorage.removeItem(LOCAL_MODE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+      setAuthReady(true);
     });
-    setState((prev) => ({
-      ...prev,
-      transactions: [...prev.transactions, ...entries],
-    }));
-    return entries;
+    return () => unsub();
   }, []);
 
-  const addCardPurchase = useCallback((payload: AddCardPurchasePayload) => {
-    setState((prev) => {
-      const card = prev.cards.find((c) => c.id === payload.cardId);
-      if (!card) return prev;
-      const idPrefix = `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  // Initialize workspace + attach real-time Firestore listeners ONLY when authenticated
+  useEffect(() => {
+    if (!authReady || !user || localMode) {
+      setDataLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const uid = user.uid;
+    const unsubs: Array<() => void> = [];
+
+    async function bootstrapAndSubscribe() {
+      setDataLoading(true);
+      setSyncError(null);
+
+      const userDocPath = `users/${uid}`;
+      const userDocRef = doc(db, 'users', uid);
+
+      try {
+        const snap = await getDoc(userDocRef);
+        if (!snap.exists()) {
+          const batch = writeBatch(db);
+          batch.set(userDocRef, {
+            ownerId: uid,
+            alertLeadDays: 5,
+            dismissedAlertIds: [],
+            initialized: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          for (const cat of createDefaultCategories()) {
+            batch.set(doc(db, 'users', uid, 'categories', cat.id), {
+              ownerId: uid,
+              name: cat.name,
+              color: cat.color,
+              budget: 0,
+              kind: cat.kind,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          const acc = createDefaultZeroedAccount();
+          batch.set(doc(db, 'users', uid, 'accounts', acc.id), {
+            ownerId: uid,
+            name: acc.name,
+            institution: acc.institution,
+            initialBalance: 0,
+            color: acc.color,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          await batch.commit();
+        }
+      } catch (error) {
+        if (!cancelled) {
+          handleFirestoreError(error, OperationType.WRITE, userDocPath);
+        }
+        return;
+      }
+
+      if (cancelled) return;
+
+      // Subscribe to user workspace settings
+      unsubs.push(
+        onSnapshot(
+          userDocRef,
+          (docSnap) => {
+            if (!docSnap.exists()) return;
+            const d = docSnap.data();
+            setState((prev) => ({
+              ...prev,
+              alertSettings: {
+                leadDays: typeof d.alertLeadDays === 'number' ? d.alertLeadDays : 5,
+                dismissedIds: Array.isArray(d.dismissedAlertIds) ? d.dismissedAlertIds : [],
+              },
+            }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.GET, userDocPath);
+          },
+        ),
+      );
+
+      // Categories
+      const catPath = `users/${uid}/categories`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, catPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const categories: Category[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                name: String(data.name ?? ''),
+                color: String(data.color ?? '#0F766E'),
+                budget: Number(data.budget ?? 0),
+                kind: data.kind === 'income' ? 'income' : 'expense',
+              };
+            });
+            setState((prev) => ({ ...prev, categories }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, catPath);
+          },
+        ),
+      );
+
+      // Accounts
+      const accPath = `users/${uid}/accounts`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, accPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const accounts: BankAccount[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                name: String(data.name ?? ''),
+                institution: String(data.institution ?? 'Banco'),
+                initialBalance: Number(data.initialBalance ?? 0),
+                color: String(data.color ?? '#0F766E'),
+                lastReconciledStatement:
+                  typeof data.lastReconciledStatement === 'number'
+                    ? data.lastReconciledStatement
+                    : undefined,
+                lastReconciledAt:
+                  typeof data.lastReconciledAt === 'string' ? data.lastReconciledAt : undefined,
+              };
+            });
+            setState((prev) => ({ ...prev, accounts }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, accPath);
+          },
+        ),
+      );
+
+      // Cards
+      const cardPath = `users/${uid}/cards`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, cardPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const cards: CreditCard[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                name: String(data.name ?? ''),
+                brand: String(data.brand ?? 'Mastercard'),
+                limit: Number(data.limit ?? 0),
+                closingDay: Number(data.closingDay ?? 25),
+                dueDay: Number(data.dueDay ?? 5),
+                defaultAccountId: String(data.defaultAccountId ?? ''),
+                color: String(data.color ?? '#0F766E'),
+              };
+            });
+            setState((prev) => ({ ...prev, cards }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, cardPath);
+          },
+        ),
+      );
+
+      // Transactions
+      const txPath = `users/${uid}/transactions`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, txPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const transactions: Transaction[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                kind: data.kind as TransactionKind,
+                description: String(data.description ?? ''),
+                amount: Number(data.amount ?? 0),
+                date: String(data.date ?? ''),
+                categoryId: String(data.categoryId ?? 'cat-outros'),
+                accountId: String(data.accountId ?? ''),
+                destinationAccountId:
+                  typeof data.destinationAccountId === 'string'
+                    ? data.destinationAccountId
+                    : undefined,
+                paid: Boolean(data.paid),
+                paidAt: typeof data.paidAt === 'string' ? data.paidAt : undefined,
+                recurrenceMode: (data.recurrenceMode as RecurrenceMode) ?? 'single',
+                seriesId: typeof data.seriesId === 'string' ? data.seriesId : undefined,
+                installmentNumber:
+                  typeof data.installmentNumber === 'number' ? data.installmentNumber : undefined,
+                installmentTotal:
+                  typeof data.installmentTotal === 'number' ? data.installmentTotal : undefined,
+                linkedCardId:
+                  typeof data.linkedCardId === 'string' ? data.linkedCardId : undefined,
+                linkedInvoiceMonth:
+                  typeof data.linkedInvoiceMonth === 'string'
+                    ? data.linkedInvoiceMonth
+                    : undefined,
+                notes: typeof data.notes === 'string' ? data.notes : undefined,
+              };
+            });
+            setState((prev) => ({ ...prev, transactions }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, txPath);
+          },
+        ),
+      );
+
+      // Card Purchases
+      const cpPath = `users/${uid}/cardPurchases`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, cpPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const cardPurchases: CardPurchase[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                cardId: String(data.cardId ?? ''),
+                description: String(data.description ?? ''),
+                amount: Number(data.amount ?? 0),
+                totalPurchaseAmount: Number(data.totalPurchaseAmount ?? data.amount ?? 0),
+                purchaseDate: String(data.purchaseDate ?? ''),
+                invoiceMonth: String(data.invoiceMonth ?? ''),
+                categoryId: String(data.categoryId ?? 'cat-outros'),
+                recurrenceMode: (data.recurrenceMode as RecurrenceMode) ?? 'single',
+                seriesId: typeof data.seriesId === 'string' ? data.seriesId : undefined,
+                installmentNumber:
+                  typeof data.installmentNumber === 'number' ? data.installmentNumber : undefined,
+                installmentTotal:
+                  typeof data.installmentTotal === 'number' ? data.installmentTotal : undefined,
+                notes: typeof data.notes === 'string' ? data.notes : undefined,
+              };
+            });
+            setState((prev) => ({ ...prev, cardPurchases }));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, cpPath);
+          },
+        ),
+      );
+
+      // Paid Invoices
+      const piPath = `users/${uid}/paidInvoices`;
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, piPath), where('ownerId', '==', uid)),
+          (snap) => {
+            const paidInvoices: PaidInvoice[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                cardId: String(data.cardId ?? ''),
+                invoiceMonth: String(data.invoiceMonth ?? ''),
+                amount: Number(data.amount ?? 0),
+                paidAt: String(data.paidAt ?? ''),
+                accountId: String(data.accountId ?? ''),
+                transactionId: String(data.transactionId ?? ''),
+              };
+            });
+            setState((prev) => ({ ...prev, paidInvoices }));
+            setDataLoading(false);
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, piPath);
+          },
+        ),
+      );
+    }
+
+    void bootstrapAndSubscribe().catch((err) => {
+      if (!cancelled) {
+        setSyncError(err instanceof Error ? err.message : String(err));
+        setDataLoading(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      for (const unsub of unsubs) unsub();
+    };
+  }, [authReady, user, localMode]);
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setLocalMode(false);
+      try {
+        window.localStorage.removeItem(LOCAL_MODE_KEY);
+      } catch {
+        // ignore
+      }
+    } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Este domínio ainda não está autorizado no Firebase Auth. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.',
+        );
+      } else {
+        setAuthError('Não foi possível conectar com o Google agora. Tente novamente.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    await signOut(auth);
+    setLocalMode(false);
+    setState(createZeroedState());
+  }, []);
+
+  const enterLocalMode = useCallback(() => {
+    setLocalMode(true);
+    setState(loadLocalState());
+    try {
+      window.localStorage.setItem(LOCAL_MODE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // --- CRUD Mutations (Cloud Firestore + Local fallback) ---
+
+  const addTransaction = useCallback(
+    async (payload: AddTransactionPayload) => {
+      const idPrefix = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const entries = createTransactionSeries({
+        idPrefix,
+        ...payload,
+        description: sanitizeString(payload.description, 140, 'Lançamento'),
+        notes: payload.notes ? sanitizeString(payload.notes, 300) : undefined,
+      });
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({ ...prev, transactions: [...prev.transactions, ...entries] }));
+        return entries;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/transactions`;
+      try {
+        const batch = writeBatch(db);
+        for (const entry of entries) {
+          const docData = stripUndefined({
+            ownerId: uid,
+            kind: entry.kind,
+            description: entry.description,
+            amount: entry.amount,
+            date: entry.date,
+            categoryId: entry.categoryId,
+            accountId: entry.accountId,
+            destinationAccountId: entry.destinationAccountId,
+            paid: entry.paid,
+            paidAt: entry.paidAt,
+            recurrenceMode: entry.recurrenceMode,
+            seriesId: entry.seriesId,
+            installmentNumber: entry.installmentNumber,
+            installmentTotal: entry.installmentTotal,
+            notes: entry.notes,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, path, entry.id), docData);
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+      return entries;
+    },
+    [isCloudMode, user],
+  );
+
+  const updateTransaction = useCallback(
+    async (transactionId: string, payload: UpdateTransactionPayload) => {
+      const cleanDesc = sanitizeString(payload.description, 140, 'Lançamento');
+      const cleanAmount = roundCents(Math.max(0.01, payload.amount));
+      const cleanNotes = payload.notes ? sanitizeString(payload.notes, 300) : undefined;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          transactions: prev.transactions.map((tx) => {
+            if (tx.id !== transactionId) return tx;
+            return {
+              ...tx,
+              description: cleanDesc,
+              amount: cleanAmount,
+              date: payload.date,
+              categoryId: payload.categoryId,
+              accountId: payload.accountId,
+              paid: payload.paid,
+              paidAt: payload.paid ? tx.paidAt || payload.date : undefined,
+              notes: cleanNotes,
+            };
+          }),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/transactions/${transactionId}`;
+      const existing = state.transactions.find((t) => t.id === transactionId);
+      try {
+        await updateDoc(doc(db, 'users', uid, 'transactions', transactionId), {
+          description: cleanDesc,
+          amount: cleanAmount,
+          date: payload.date,
+          categoryId: payload.categoryId,
+          accountId: payload.accountId,
+          paid: payload.paid,
+          paidAt: payload.paid ? existing?.paidAt || payload.date : deleteField(),
+          notes: cleanNotes ?? deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.transactions],
+  );
+
+  const toggleTransactionPaid = useCallback(
+    async (transactionId: string) => {
+      const existing = state.transactions.find((t) => t.id === transactionId);
+      if (!existing) return;
+      const nextPaid = !existing.paid;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          transactions: prev.transactions.map((tx) =>
+            tx.id === transactionId
+              ? { ...tx, paid: nextPaid, paidAt: nextPaid ? referenceDate : undefined }
+              : tx,
+          ),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/transactions/${transactionId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'transactions', transactionId), {
+          paid: nextPaid,
+          paidAt: nextPaid ? referenceDate : deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.transactions, referenceDate],
+  );
+
+  const deleteTransaction = useCallback(
+    async (transactionId: string, deleteSeries = false) => {
+      const target = state.transactions.find((t) => t.id === transactionId);
+      if (!target) return;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => {
+          const nextPaidInvoices =
+            target.kind === 'invoice_payment'
+              ? prev.paidInvoices.filter((p) => p.transactionId !== transactionId)
+              : prev.paidInvoices;
+
+          const nextTransactions =
+            deleteSeries && target.seriesId
+              ? prev.transactions.filter((t) => t.seriesId !== target.seriesId)
+              : prev.transactions.filter((t) => t.id !== transactionId);
+
+          return {
+            ...prev,
+            transactions: nextTransactions,
+            paidInvoices: nextPaidInvoices,
+          };
+        });
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/transactions/${transactionId}`;
+      try {
+        const batch = writeBatch(db);
+        const toRemove =
+          deleteSeries && target.seriesId
+            ? state.transactions.filter((t) => t.seriesId === target.seriesId)
+            : [target];
+
+        for (const tx of toRemove) {
+          batch.delete(doc(db, 'users', uid, 'transactions', tx.id));
+        }
+        if (target.kind === 'invoice_payment') {
+          const linked = state.paidInvoices.find((p) => p.transactionId === transactionId);
+          if (linked) {
+            batch.delete(doc(db, 'users', uid, 'paidInvoices', linked.id));
+          }
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user, state.transactions, state.paidInvoices],
+  );
+
+  const addCardPurchase = useCallback(
+    async (payload: AddCardPurchasePayload) => {
+      const card = state.cards.find((c) => c.id === payload.cardId);
+      if (!card) return;
+      const idPrefix = `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const entries = createCardPurchaseSeries({
         idPrefix,
         card,
-        description: payload.description,
+        description: sanitizeString(payload.description, 140, 'Compra'),
         amount: payload.amount,
         purchaseDate: payload.purchaseDate,
         categoryId: payload.categoryId,
         recurrenceMode: payload.recurrenceMode,
         installments: payload.installments,
         amountIsTotal: payload.amountIsTotal,
-        notes: payload.notes,
+        notes: payload.notes ? sanitizeString(payload.notes, 300) : undefined,
       });
-      return {
-        ...prev,
-        cardPurchases: [...prev.cardPurchases, ...entries],
-      };
-    });
-  }, []);
 
-  const toggleTransactionPaid = useCallback((transactionId: string) => {
-    setState((prev) => ({
-      ...prev,
-      transactions: prev.transactions.map((tx) => {
-        if (tx.id !== transactionId) return tx;
-        const nextPaid = !tx.paid;
-        return {
-          ...tx,
-          paid: nextPaid,
-          paidAt: nextPaid ? referenceDate : undefined,
-        };
-      }),
-    }));
-  }, [referenceDate]);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({ ...prev, cardPurchases: [...prev.cardPurchases, ...entries] }));
+        return;
+      }
 
-  const deleteTransaction = useCallback((transactionId: string, deleteSeries = false) => {
-    setState((prev) => {
-      const target = prev.transactions.find((t) => t.id === transactionId);
-      if (!target) return prev;
+      const uid = user.uid;
+      const path = `users/${uid}/cardPurchases`;
+      try {
+        const batch = writeBatch(db);
+        for (const entry of entries) {
+          const docData = stripUndefined({
+            ownerId: uid,
+            cardId: entry.cardId,
+            description: entry.description,
+            amount: entry.amount,
+            totalPurchaseAmount: entry.totalPurchaseAmount,
+            purchaseDate: entry.purchaseDate,
+            invoiceMonth: entry.invoiceMonth,
+            categoryId: entry.categoryId,
+            recurrenceMode: entry.recurrenceMode,
+            seriesId: entry.seriesId,
+            installmentNumber: entry.installmentNumber,
+            installmentTotal: entry.installmentTotal,
+            notes: entry.notes,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, path, entry.id), docData);
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isCloudMode, user, state.cards],
+  );
 
-      // If deleting a paid invoice transaction, also reopen the linked invoice
-      const nextPaidInvoices =
-        target.kind === 'invoice_payment'
-          ? prev.paidInvoices.filter((p) => p.transactionId !== transactionId)
-          : prev.paidInvoices;
+  const updateCardPurchase = useCallback(
+    async (purchaseId: string, payload: UpdateCardPurchasePayload) => {
+      const existing = state.cardPurchases.find((p) => p.id === purchaseId);
+      if (!existing) return;
+      const card = state.cards.find((c) => c.id === existing.cardId);
+      const cleanDesc = sanitizeString(payload.description, 140, 'Compra');
+      const cleanAmount = roundCents(Math.max(0.01, payload.amount));
+      const cleanNotes = payload.notes ? sanitizeString(payload.notes, 300) : undefined;
+      const nextInvoiceMonth =
+        card && payload.purchaseDate !== existing.purchaseDate && !existing.installmentTotal
+          ? computeInvoiceMonth(payload.purchaseDate, card)
+          : existing.invoiceMonth;
+      const nextTotal = existing.installmentTotal ? existing.totalPurchaseAmount : cleanAmount;
 
-      const nextTransactions =
-        deleteSeries && target.seriesId
-          ? prev.transactions.filter((t) => t.seriesId !== target.seriesId)
-          : prev.transactions.filter((t) => t.id !== transactionId);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          cardPurchases: prev.cardPurchases.map((p) =>
+            p.id === purchaseId
+              ? {
+                  ...p,
+                  description: cleanDesc,
+                  amount: cleanAmount,
+                  totalPurchaseAmount: nextTotal,
+                  purchaseDate: payload.purchaseDate,
+                  invoiceMonth: nextInvoiceMonth,
+                  categoryId: payload.categoryId,
+                  notes: cleanNotes,
+                }
+              : p,
+          ),
+        }));
+        return;
+      }
 
-      return {
-        ...prev,
-        transactions: nextTransactions,
-        paidInvoices: nextPaidInvoices,
-      };
-    });
-  }, []);
+      const uid = user.uid;
+      const path = `users/${uid}/cardPurchases/${purchaseId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'cardPurchases', purchaseId), {
+          description: cleanDesc,
+          amount: cleanAmount,
+          totalPurchaseAmount: nextTotal,
+          purchaseDate: payload.purchaseDate,
+          invoiceMonth: nextInvoiceMonth,
+          categoryId: payload.categoryId,
+          notes: cleanNotes ?? deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.cardPurchases, state.cards],
+  );
 
-  const deleteCardPurchase = useCallback((purchaseId: string, deleteSeries = false) => {
-    setState((prev) => {
-      const target = prev.cardPurchases.find((p) => p.id === purchaseId);
-      if (!target) return prev;
-      const nextPurchases =
-        deleteSeries && target.seriesId
-          ? prev.cardPurchases.filter((p) => p.seriesId !== target.seriesId)
-          : prev.cardPurchases.filter((p) => p.id !== purchaseId);
-      return {
-        ...prev,
-        cardPurchases: nextPurchases,
-      };
-    });
-  }, []);
+  const deleteCardPurchase = useCallback(
+    async (purchaseId: string, deleteSeries = false) => {
+      const target = state.cardPurchases.find((p) => p.id === purchaseId);
+      if (!target) return;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          cardPurchases:
+            deleteSeries && target.seriesId
+              ? prev.cardPurchases.filter((p) => p.seriesId !== target.seriesId)
+              : prev.cardPurchases.filter((p) => p.id !== purchaseId),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/cardPurchases/${purchaseId}`;
+      try {
+        const batch = writeBatch(db);
+        const toRemove =
+          deleteSeries && target.seriesId
+            ? state.cardPurchases.filter((p) => p.seriesId === target.seriesId)
+            : [target];
+        for (const item of toRemove) {
+          batch.delete(doc(db, 'users', uid, 'cardPurchases', item.id));
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user, state.cardPurchases],
+  );
 
   const payCardInvoice = useCallback(
-    (cardId: string, invoiceMonth: string, accountId: string, paidAt: string) => {
-      setState((prev) => {
-        const card = prev.cards.find((c) => c.id === cardId);
-        if (!card) return prev;
-        const alreadyPaid = prev.paidInvoices.some(
-          (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
-        );
-        if (alreadyPaid) return prev;
+    async (cardId: string, invoiceMonth: string, accountId: string, paidAt: string) => {
+      const card = state.cards.find((c) => c.id === cardId);
+      if (!card) return;
+      const alreadyPaid = state.paidInvoices.some(
+        (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
+      );
+      if (alreadyPaid) return;
 
-        const summary = getCardInvoiceSummary(
-          card,
-          invoiceMonth,
-          prev.cardPurchases,
-          prev.paidInvoices,
-          referenceDate,
-        );
-        if (summary.total <= 0) return prev;
+      const summary = getCardInvoiceSummary(
+        card,
+        invoiceMonth,
+        state.cardPurchases,
+        state.paidInvoices,
+        referenceDate,
+      );
+      if (summary.total <= 0) return;
 
-        const txId = `tx-inv-${cardId}-${invoiceMonth}-${Date.now()}`;
-        const paidRecordId = `pi-${cardId}-${invoiceMonth}-${Date.now()}`;
+      const stamp = Date.now();
+      const txId = `tx_inv_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
+      const paidRecordId = `pi_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
+      const description = sanitizeString(`Fatura ${card.name}`, 140, 'Fatura de Cartão');
 
-        const invoiceTx = {
-          id: txId,
-          kind: 'invoice_payment' as const,
-          description: `Fatura ${card.name}`,
-          amount: summary.total,
-          date: summary.dueDate,
-          categoryId: INVOICE_CATEGORY_ID,
-          accountId,
-          paid: true,
-          paidAt,
-          recurrenceMode: 'single' as const,
-          linkedCardId: cardId,
-          linkedInvoiceMonth: invoiceMonth,
-        };
-
-        return {
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
           ...prev,
-          transactions: [...prev.transactions, invoiceTx],
+          transactions: [
+            ...prev.transactions,
+            {
+              id: txId,
+              kind: 'invoice_payment',
+              description,
+              amount: summary.total,
+              date: summary.dueDate,
+              categoryId: INVOICE_CATEGORY_ID,
+              accountId,
+              paid: true,
+              paidAt,
+              recurrenceMode: 'single',
+              linkedCardId: cardId,
+              linkedInvoiceMonth: invoiceMonth,
+            },
+          ],
           paidInvoices: [
             ...prev.paidInvoices,
             {
@@ -220,144 +924,572 @@ export function useFinanceStore() {
               transactionId: txId,
             },
           ],
-        };
-      });
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/paidInvoices/${paidRecordId}`;
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', uid, 'transactions', txId), {
+          ownerId: uid,
+          kind: 'invoice_payment',
+          description,
+          amount: summary.total,
+          date: summary.dueDate,
+          categoryId: INVOICE_CATEGORY_ID,
+          accountId,
+          paid: true,
+          paidAt,
+          recurrenceMode: 'single',
+          linkedCardId: cardId,
+          linkedInvoiceMonth: invoiceMonth,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'users', uid, 'paidInvoices', paidRecordId), {
+          ownerId: uid,
+          cardId,
+          invoiceMonth,
+          amount: summary.total,
+          paidAt,
+          accountId,
+          transactionId: txId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
     },
-    [referenceDate],
+    [isCloudMode, user, state.cards, state.cardPurchases, state.paidInvoices, referenceDate],
   );
 
-  const reopenCardInvoice = useCallback((cardId: string, invoiceMonth: string) => {
-    setState((prev) => {
-      const record = prev.paidInvoices.find(
+  const reopenCardInvoice = useCallback(
+    async (cardId: string, invoiceMonth: string) => {
+      const record = state.paidInvoices.find(
         (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
       );
-      if (!record) return prev;
-      return {
-        ...prev,
-        paidInvoices: prev.paidInvoices.filter((p) => p.id !== record.id),
-        transactions: prev.transactions.filter((t) => t.id !== record.transactionId),
-      };
-    });
-  }, []);
+      if (!record) return;
 
-  const addAccount = useCallback((account: Omit<BankAccount, 'id'>) => {
-    const newAccount: BankAccount = {
-      ...account,
-      id: `acc-${Date.now()}`,
-      initialBalance: roundCents(account.initialBalance),
-    };
-    setState((prev) => ({
-      ...prev,
-      accounts: [...prev.accounts, newAccount],
-    }));
-  }, []);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          paidInvoices: prev.paidInvoices.filter((p) => p.id !== record.id),
+          transactions: prev.transactions.filter((t) => t.id !== record.transactionId),
+        }));
+        return;
+      }
 
-  const updateAccountReconciliation = useCallback(
-    (accountId: string, statementBalance: number) => {
-      setState((prev) => ({
-        ...prev,
-        accounts: prev.accounts.map((acc) =>
-          acc.id === accountId
-            ? {
-                ...acc,
-                lastReconciledStatement: roundCents(statementBalance),
-                lastReconciledAt: referenceDate,
-              }
-            : acc,
-        ),
-      }));
+      const uid = user.uid;
+      const path = `users/${uid}/paidInvoices/${record.id}`;
+      try {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'users', uid, 'paidInvoices', record.id));
+        batch.delete(doc(db, 'users', uid, 'transactions', record.transactionId));
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
     },
-    [referenceDate],
+    [isCloudMode, user, state.paidInvoices],
   );
 
-  const addCard = useCallback((card: Omit<CreditCard, 'id'>) => {
-    const newCard: CreditCard = {
-      ...card,
-      id: `card-${Date.now()}`,
-      limit: roundCents(card.limit),
-    };
-    setState((prev) => ({
-      ...prev,
-      cards: [...prev.cards, newCard],
-    }));
-  }, []);
+  const addAccount = useCallback(
+    async (account: Omit<BankAccount, 'id'>) => {
+      const id = `acc_${Date.now()}`;
+      const clean: BankAccount = {
+        id,
+        name: sanitizeString(account.name, 80, 'Conta'),
+        institution: sanitizeString(account.institution, 80, 'Banco'),
+        initialBalance: roundCents(account.initialBalance),
+        color: sanitizeColor(account.color),
+      };
 
-  const addCategory = useCallback((category: Omit<Category, 'id'>) => {
-    const newCat: Category = {
-      ...category,
-      id: `cat-${Date.now()}`,
-      budget: roundCents(category.budget),
-    };
-    setState((prev) => ({
-      ...prev,
-      categories: [...prev.categories, newCat],
-    }));
-  }, []);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({ ...prev, accounts: [...prev.accounts, clean] }));
+        return;
+      }
 
-  const updateCategoryBudget = useCallback((categoryId: string, budget: number) => {
-    setState((prev) => ({
-      ...prev,
-      categories: prev.categories.map((c) =>
-        c.id === categoryId ? { ...c, budget: Math.max(0, roundCents(budget)) } : c,
-      ),
-    }));
-  }, []);
+      const uid = user.uid;
+      const path = `users/${uid}/accounts/${id}`;
+      try {
+        await setDoc(doc(db, 'users', uid, 'accounts', id), {
+          ownerId: uid,
+          name: clean.name,
+          institution: clean.institution,
+          initialBalance: clean.initialBalance,
+          color: clean.color,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
 
-  const setAlertLeadDays = useCallback((leadDays: number) => {
-    setState((prev) => ({
-      ...prev,
-      alertSettings: {
-        ...prev.alertSettings,
-        leadDays: Math.max(1, Math.min(30, Math.floor(leadDays))),
-      },
-    }));
-  }, []);
+  const updateAccount = useCallback(
+    async (accountId: string, payload: UpdateAccountPayload) => {
+      const cleanName = sanitizeString(payload.name, 80, 'Conta');
+      const cleanInstitution = sanitizeString(payload.institution, 80, 'Banco');
+      const cleanBalance = roundCents(payload.initialBalance);
+      const existing = state.accounts.find((a) => a.id === accountId);
+      const cleanColor = sanitizeColor(payload.color ?? existing?.color ?? '#0F766E');
 
-  const dismissAlert = useCallback((alertId: string) => {
-    setState((prev) => ({
-      ...prev,
-      alertSettings: {
-        ...prev.alertSettings,
-        dismissedIds: prev.alertSettings.dismissedIds.includes(alertId)
-          ? prev.alertSettings.dismissedIds
-          : [...prev.alertSettings.dismissedIds, alertId],
-      },
-    }));
-  }, []);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.map((acc) =>
+            acc.id === accountId
+              ? {
+                  ...acc,
+                  name: cleanName,
+                  institution: cleanInstitution,
+                  initialBalance: cleanBalance,
+                  color: cleanColor,
+                }
+              : acc,
+          ),
+        }));
+        return;
+      }
 
-  const restoreDismissedAlerts = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      alertSettings: {
-        ...prev.alertSettings,
-        dismissedIds: [],
-      },
-    }));
-  }, []);
+      const uid = user.uid;
+      const path = `users/${uid}/accounts/${accountId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'accounts', accountId), {
+          name: cleanName,
+          institution: cleanInstitution,
+          initialBalance: cleanBalance,
+          color: cleanColor,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.accounts],
+  );
 
-  const resetDemoData = useCallback(() => {
-    const fresh = createSeedState();
-    setState(fresh);
-  }, []);
+  const deleteAccount = useCallback(
+    async (accountId: string) => {
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.filter((a) => a.id !== accountId),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/accounts/${accountId}`;
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'accounts', accountId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
+
+  const updateAccountReconciliation = useCallback(
+    async (accountId: string, statementBalance: number) => {
+      const cleanBalance = roundCents(statementBalance);
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.map((acc) =>
+            acc.id === accountId
+              ? {
+                  ...acc,
+                  lastReconciledStatement: cleanBalance,
+                  lastReconciledAt: referenceDate,
+                }
+              : acc,
+          ),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/accounts/${accountId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'accounts', accountId), {
+          lastReconciledStatement: cleanBalance,
+          lastReconciledAt: referenceDate,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, referenceDate],
+  );
+
+  const addCard = useCallback(
+    async (card: Omit<CreditCard, 'id'>) => {
+      const id = `card_${Date.now()}`;
+      const clean: CreditCard = {
+        id,
+        name: sanitizeString(card.name, 80, 'Cartão'),
+        brand: sanitizeString(card.brand, 40, 'Mastercard'),
+        limit: roundCents(Math.max(0, card.limit)),
+        closingDay: Math.max(1, Math.min(28, Math.floor(card.closingDay))),
+        dueDay: Math.max(1, Math.min(28, Math.floor(card.dueDay))),
+        defaultAccountId: card.defaultAccountId || '',
+        color: sanitizeColor(card.color),
+      };
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({ ...prev, cards: [...prev.cards, clean] }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/cards/${id}`;
+      try {
+        await setDoc(doc(db, 'users', uid, 'cards', id), {
+          ownerId: uid,
+          name: clean.name,
+          brand: clean.brand,
+          limit: clean.limit,
+          closingDay: clean.closingDay,
+          dueDay: clean.dueDay,
+          defaultAccountId: clean.defaultAccountId,
+          color: clean.color,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
+
+  const updateCard = useCallback(
+    async (cardId: string, payload: UpdateCardPayload) => {
+      const existing = state.cards.find((c) => c.id === cardId);
+      const cleanName = sanitizeString(payload.name, 80, 'Cartão');
+      const cleanBrand = sanitizeString(payload.brand, 40, 'Mastercard');
+      const cleanLimit = roundCents(Math.max(0, payload.limit));
+      const cleanClosing = Math.max(1, Math.min(28, Math.floor(payload.closingDay)));
+      const cleanDue = Math.max(1, Math.min(28, Math.floor(payload.dueDay)));
+      const cleanColor = sanitizeColor(payload.color ?? existing?.color ?? '#0F766E');
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          cards: prev.cards.map((c) =>
+            c.id === cardId
+              ? {
+                  ...c,
+                  name: cleanName,
+                  brand: cleanBrand,
+                  limit: cleanLimit,
+                  closingDay: cleanClosing,
+                  dueDay: cleanDue,
+                  defaultAccountId: payload.defaultAccountId,
+                  color: cleanColor,
+                }
+              : c,
+          ),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/cards/${cardId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'cards', cardId), {
+          name: cleanName,
+          brand: cleanBrand,
+          limit: cleanLimit,
+          closingDay: cleanClosing,
+          dueDay: cleanDue,
+          defaultAccountId: payload.defaultAccountId,
+          color: cleanColor,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.cards],
+  );
+
+  const deleteCard = useCallback(
+    async (cardId: string) => {
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          cards: prev.cards.filter((c) => c.id !== cardId),
+          cardPurchases: prev.cardPurchases.filter((p) => p.cardId !== cardId),
+          paidInvoices: prev.paidInvoices.filter((p) => p.cardId !== cardId),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/cards/${cardId}`;
+      try {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'users', uid, 'cards', cardId));
+        for (const p of state.cardPurchases.filter((cp) => cp.cardId === cardId)) {
+          batch.delete(doc(db, 'users', uid, 'cardPurchases', p.id));
+        }
+        for (const pi of state.paidInvoices.filter((inv) => inv.cardId === cardId)) {
+          batch.delete(doc(db, 'users', uid, 'paidInvoices', pi.id));
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user, state.cardPurchases, state.paidInvoices],
+  );
+
+  const addCategory = useCallback(
+    async (category: Omit<Category, 'id'>) => {
+      const id = `cat_${Date.now()}`;
+      const clean: Category = {
+        id,
+        name: sanitizeString(category.name, 60, 'Categoria'),
+        color: sanitizeColor(category.color),
+        budget: roundCents(Math.max(0, category.budget)),
+        kind: category.kind,
+      };
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({ ...prev, categories: [...prev.categories, clean] }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/categories/${id}`;
+      try {
+        await setDoc(doc(db, 'users', uid, 'categories', id), {
+          ownerId: uid,
+          name: clean.name,
+          color: clean.color,
+          budget: clean.budget,
+          kind: clean.kind,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
+
+  const updateCategoryBudget = useCallback(
+    async (categoryId: string, budget: number) => {
+      const cleanBudget = roundCents(Math.max(0, budget));
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          categories: prev.categories.map((c) =>
+            c.id === categoryId ? { ...c, budget: cleanBudget } : c,
+          ),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/categories/${categoryId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'categories', categoryId), {
+          budget: cleanBudget,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
+
+  const setAlertLeadDays = useCallback(
+    async (leadDays: number) => {
+      const cleanDays = Math.max(1, Math.min(30, Math.floor(leadDays)));
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          alertSettings: { ...prev.alertSettings, leadDays: cleanDays },
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}`;
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          alertLeadDays: cleanDays,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user],
+  );
+
+  const dismissAlert = useCallback(
+    async (alertId: string) => {
+      const nextIds = state.alertSettings.dismissedIds.includes(alertId)
+        ? state.alertSettings.dismissedIds
+        : [...state.alertSettings.dismissedIds, alertId].slice(-50);
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          alertSettings: { ...prev.alertSettings, dismissedIds: nextIds },
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}`;
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          dismissedAlertIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.alertSettings.dismissedIds],
+  );
+
+  const restoreDismissedAlerts = useCallback(async () => {
+    if (!isCloudMode || !user) {
+      setState((prev) => ({
+        ...prev,
+        alertSettings: { ...prev.alertSettings, dismissedIds: [] },
+      }));
+      return;
+    }
+
+    const uid = user.uid;
+    const path = `users/${uid}`;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        dismissedAlertIds: [],
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }, [isCloudMode, user]);
+
+  const clearAllData = useCallback(async () => {
+    if (!isCloudMode || !user) {
+      const zeroed = createZeroedState();
+      setState(zeroed);
+      try {
+        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(zeroed));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const uid = user.uid;
+    const subcols = ['transactions', 'cardPurchases', 'paidInvoices', 'cards', 'accounts', 'categories'] as const;
+
+    try {
+      for (const sub of subcols) {
+        const subPath = `users/${uid}/${sub}`;
+        const snap = await getDocs(query(collection(db, subPath), where('ownerId', '==', uid)));
+        const docs = snap.docs;
+        for (let i = 0; i < docs.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const d of docs.slice(i, i + 400)) {
+            batch.delete(d.ref);
+          }
+          await batch.commit();
+        }
+      }
+
+      // Recreate clean zeroed account + zero-budget default categories + reset dismissed alerts
+      const initBatch = writeBatch(db);
+      initBatch.update(doc(db, 'users', uid), {
+        initialized: true,
+        dismissedAlertIds: [],
+        updatedAt: serverTimestamp(),
+      });
+
+      for (const cat of createDefaultCategories()) {
+        initBatch.set(doc(db, 'users', uid, 'categories', cat.id), {
+          ownerId: uid,
+          name: cat.name,
+          color: cat.color,
+          budget: 0,
+          kind: cat.kind,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const acc = createDefaultZeroedAccount();
+      initBatch.set(doc(db, 'users', uid, 'accounts', acc.id), {
+        ownerId: uid,
+        name: acc.name,
+        institution: acc.institution,
+        initialBalance: 0,
+        color: acc.color,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      await initBatch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+    }
+  }, [isCloudMode, user]);
 
   return {
     state,
     referenceDate,
+    user,
+    authReady,
+    authLoading,
+    authError,
+    localMode,
+    isCloudMode,
+    dataLoading,
+    syncError,
+    signInWithGoogle,
+    signOutUser,
+    enterLocalMode,
     addTransaction,
-    addCardPurchase,
+    updateTransaction,
     toggleTransactionPaid,
     deleteTransaction,
+    addCardPurchase,
+    updateCardPurchase,
     deleteCardPurchase,
     payCardInvoice,
     reopenCardInvoice,
     addAccount,
+    updateAccount,
+    deleteAccount,
     updateAccountReconciliation,
     addCard,
+    updateCard,
+    deleteCard,
     addCategory,
     updateCategoryBudget,
     setAlertLeadDays,
     dismissAlert,
     restoreDismissedAlerts,
-    resetDemoData,
+    clearAllData,
   };
 }
