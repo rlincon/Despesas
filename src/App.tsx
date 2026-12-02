@@ -134,6 +134,7 @@ export default function App() {
       <SignInScreen
         loading={store.authLoading}
         authError={store.authError}
+        authErrorCode={store.authErrorCode}
         theme={theme}
         onToggleTheme={toggleTheme}
         onSignInGoogle={store.signInWithGoogle}
@@ -193,12 +194,12 @@ export default function App() {
           setMonthKey(currentMonthKey);
         }}
       >
-        {store.syncError && (
+        {(store.syncError || (store.localMode && store.authError)) && (
           <div
             role="alert"
             className="mb-5 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
           >
-            {store.syncError}
+            {store.syncError || store.authError}
           </div>
         )}
 

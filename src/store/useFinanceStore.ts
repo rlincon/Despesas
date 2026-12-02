@@ -174,6 +174,7 @@ export function useFinanceStore() {
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [localMode, setLocalMode] = useState<boolean>(() => getInitialLocalMode());
   const [dataLoading, setDataLoading] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -498,6 +499,7 @@ export function useFinanceStore() {
   const signInWithGoogle = useCallback(async () => {
     setAuthLoading(true);
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
       await signInWithPopup(auth, googleProvider);
       setLocalMode(false);
@@ -508,12 +510,24 @@ export function useFinanceStore() {
       }
     } catch (error) {
       const code = (error as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user') {
+      setAuthErrorCode(code || null);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');
-      } else if (code === 'auth/unauthorized-domain') {
+      } else if (code === 'auth/popup-blocked') {
         setAuthError(
-          'Este domínio ainda não está autorizado no Firebase Auth. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.',
+          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site ou abra o app diretamente no Chrome/Safari e tente novamente.',
         );
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `O domínio "${host || 'atual'}" ainda não está autorizado no Firebase Auth. Adicione-o em Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/operation-not-supported-in-this-environment') {
+        setAuthError(
+          'Este navegador interno não suporta login com Google. Toque no menu e escolha "Abrir no navegador" (Chrome ou Safari).',
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Sem conexão com o Firebase. Verifique sua internet e tente novamente.');
       } else {
         setAuthError('Não foi possível conectar com o Google agora. Tente novamente.');
       }
@@ -1462,6 +1476,7 @@ export function useFinanceStore() {
     authReady,
     authLoading,
     authError,
+    authErrorCode,
     localMode,
     isCloudMode,
     dataLoading,

@@ -1,9 +1,22 @@
-import { Cloud, CreditCard, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Check,
+  Cloud,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Moon,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+} from 'lucide-react';
+import { FIREBASE_PROJECT_ID } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
 
 interface SignInScreenProps {
   loading: boolean;
   authError: string | null;
+  authErrorCode?: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSignInGoogle: () => void;
@@ -13,11 +26,24 @@ interface SignInScreenProps {
 export function SignInScreen({
   loading,
   authError,
+  authErrorCode,
   theme,
   onToggleTheme,
   onSignInGoogle,
   onContinueLocal,
 }: SignInScreenProps) {
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`;
+
+  function handleCopyDomain() {
+    if (!currentHost || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(currentHost).then(() => {
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 2000);
+    });
+  }
+
   return (
     <div className="relative min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex items-center justify-center px-4 py-10">
       <button
@@ -81,12 +107,47 @@ export function SignInScreen({
         </ul>
 
         {authError && (
-          <p
-            className="rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+          <div
+            className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-3 text-xs text-rose-700 dark:text-rose-200 space-y-2.5"
             role="alert"
           >
-            {authError}
-          </p>
+            <p className="leading-relaxed">{authError}</p>
+            {authErrorCode === 'auth/unauthorized-domain' && currentHost && (
+              <div className="space-y-2 border-t border-rose-200/70 dark:border-rose-500/20 pt-2.5">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-950/60 border border-rose-200/80 dark:border-rose-500/20 px-2.5 py-1.5">
+                  <code className="font-mono text-[11px] text-slate-900 dark:text-slate-100 truncate">
+                    {currentHost}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyDomain}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/20 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        Copiar domínio
+                      </>
+                    )}
+                  </button>
+                </div>
+                <a
+                  href={firebaseAuthSettingsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-semibold text-rose-800 dark:text-rose-100 underline underline-offset-2 hover:opacity-85"
+                >
+                  Abrir Authorized domains no Firebase ({FIREBASE_PROJECT_ID})
+                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>
+              </div>
+            )}
+          </div>
         )}
 
         <div className="space-y-3">

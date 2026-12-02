@@ -47,7 +47,8 @@ git push -u origin main
 O aplicativo começa **100% zerado** e utiliza **Firebase Authentication (Login com Google)** e **Cloud Firestore** para sincronizar seus dados automaticamente entre celular e computador.
 
 Para que o login com Google funcione no endereço publicado na Vercel:
-1. Abra o [Firebase Console](https://console.firebase.google.com) no projeto configurado em `firebase-applet-config.json`.
-2. Acesse **Authentication → Settings → Authorized domains**.
-3. Clique em **Add domain** e adicione o domínio gerado pela Vercel (ex.: `seu-app.vercel.app`).
+1. Abra diretamente [Authentication → Settings → Authorized domains](https://console.firebase.google.com/project/decisive-grove-7qmt3/authentication/settings) no Firebase Console (`decisive-grove-7qmt3`).
+2. Em **Authorized domains**, clique em **Add domain** e adicione o domínio gerado pela Vercel (ex.: `despesas-orcin.vercel.app`).
+3. Salve e recarregue o app.
+
 
