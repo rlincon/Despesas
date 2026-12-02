@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   browserPopupRedirectResolver,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -26,6 +28,7 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  IS_SAME_ORIGIN_AUTH_DOMAIN,
   isSessionStorageAvailable,
   OperationType,
 } from '../firebase';
@@ -194,8 +197,25 @@ export function useFinanceStore() {
     }
   }, [state, localMode]);
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state and complete any pending same-origin redirect login
   useEffect(() => {
+    if (IS_SAME_ORIGIN_AUTH_DOMAIN) {
+      void getRedirectResult(auth, browserPopupRedirectResolver).catch((error) => {
+        const code = (error as { code?: string })?.code ?? '';
+        if (code && code !== 'auth/no-auth-event') {
+          setAuthErrorCode(code);
+          if (code === 'auth/unauthorized-domain') {
+            const host = typeof window !== 'undefined' ? window.location.hostname : '';
+            setAuthError(
+              `O domínio "${host || 'atual'}" ainda não está autorizado no Firebase Auth. Adicione-o em Authentication → Settings → Authorized domains.`,
+            );
+          } else {
+            setAuthError('Não foi possível concluir o login com o Google. Tente novamente.');
+          }
+        }
+      });
+    }
+
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
@@ -523,6 +543,25 @@ export function useFinanceStore() {
     } catch (error) {
       const code = (error as { code?: string })?.code ?? '';
       const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+
+      // On same-origin Vercel deployments (with /__/auth/* proxy), automatically fall back
+      // to signInWithRedirect if iOS Safari blocks popups.
+      if (
+        IS_SAME_ORIGIN_AUTH_DOMAIN &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+          return;
+        } catch (redirectError) {
+          const rCode = (redirectError as { code?: string })?.code ?? '';
+          setAuthErrorCode(rCode || 'auth/web-storage-unsupported');
+          setAuthError('Não foi possível abrir o login do Google neste navegador. Tente abrir no Safari.');
+          return;
+        }
+      }
+
       const isStorageIssue =
         code === 'auth/web-storage-unsupported' ||
         code === 'auth/missing-initial-state' ||
@@ -532,7 +571,7 @@ export function useFinanceStore() {
 
       if (isStorageIssue) {
         setAuthError(
-          'O navegador bloqueou o sessionStorage durante o login com Google (comum no iPhone/Safari quando cookies ou rastreamento entre sites estão restritos).',
+          'O navegador bloqueou o sessionStorage durante o login com Google (comum no iPhone/Safari em Navegação Privada ou com "Bloquear todos os cookies" ativo).',
         );
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');

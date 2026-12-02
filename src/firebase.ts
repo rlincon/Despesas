@@ -13,9 +13,38 @@ import {
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const resolvedAuthDomain =
-  (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() ||
-  firebaseConfig.authDomain;
+function resolveAuthDomain(): { authDomain: string; isSameOrigin: boolean } {
+  const envDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim();
+  if (envDomain) {
+    const isSame =
+      typeof window !== 'undefined' && window.location.hostname === envDomain;
+    return { authDomain: envDomain, isSameOrigin: isSame };
+  }
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    const isLocalOrHostedPreview =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.run.app') ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.firebaseapp.com') ||
+      host.endsWith('.web.app');
+
+    // On Vercel (or any custom production domain proxying /__/auth/* via vercel.json),
+    // use same-origin authDomain so iOS Safari ITP never blocks sessionStorage/cookies.
+    if (host && !isLocalOrHostedPreview) {
+      return { authDomain: host, isSameOrigin: true };
+    }
+  }
+
+  return { authDomain: firebaseConfig.authDomain, isSameOrigin: false };
+}
+
+const { authDomain: resolvedAuthDomain, isSameOrigin: isSameOriginAuth } = resolveAuthDomain();
+
+export const RESOLVED_AUTH_DOMAIN = resolvedAuthDomain;
+export const IS_SAME_ORIGIN_AUTH_DOMAIN = isSameOriginAuth;
 
 const app = initializeApp({
   ...firebaseConfig,
