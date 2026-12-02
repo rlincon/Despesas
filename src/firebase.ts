@@ -21,23 +21,8 @@ function resolveAuthDomain(): { authDomain: string; isSameOrigin: boolean } {
     return { authDomain: envDomain, isSameOrigin: isSame };
   }
 
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    const isLocalOrHostedPreview =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.run.app') ||
-      host.endsWith('.googleusercontent.com') ||
-      host.endsWith('.firebaseapp.com') ||
-      host.endsWith('.web.app');
-
-    // On Vercel (or any custom production domain proxying /__/auth/* via vercel.json),
-    // use same-origin authDomain so iOS Safari ITP never blocks sessionStorage/cookies.
-    if (host && !isLocalOrHostedPreview) {
-      return { authDomain: host, isSameOrigin: true };
-    }
-  }
-
+  // Always default to Firebase's registered authDomain so Google OAuth
+  // never fails with Erro 400: redirect_uri_mismatch.
   return { authDomain: firebaseConfig.authDomain, isSameOrigin: false };
 }
 

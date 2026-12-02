@@ -46,13 +46,10 @@ git push -u origin main
 
 O aplicativo começa **100% zerado** e utiliza **Firebase Authentication (Login com Google)** e **Cloud Firestore** para sincronizar seus dados automaticamente entre celular e computador.
 
-Para que o login com Google funcione perfeitamente em todos os dispositivos (incluindo iPhone / Safari com proteção contra rastreamento ativa):
+Para que o login com Google funcione na Vercel:
 1. **Firebase Authorized domains:** Abra [Authentication → Settings → Authorized domains](https://console.firebase.google.com/project/decisive-grove-7qmt3/authentication/settings) (`decisive-grove-7qmt3`), clique em **Add domain** e adicione `despesas-orcin.vercel.app`.
-2. **Google Cloud OAuth Redirect URI (mesma origem para iOS Safari):** Abra [APIs e Serviços → Credenciais](https://console.cloud.google.com/apis/credentials?project=decisive-grove-7qmt3), clique no cliente OAuth 2.0 Web (`Web client (auto created by Google Service)`), adicione em **URIs de redirecionamento autorizados**:
-   - `https://despesas-orcin.vercel.app/__/auth/handler`
-   e salve.
+2. **Opcional (mesma origem para iOS Safari com bloqueio de rastreamento):** Somente se você adicionar `https://despesas-orcin.vercel.app/__/auth/handler` em [APIs e Serviços → Credenciais](https://console.cloud.google.com/apis/credentials?project=decisive-grove-7qmt3) no cliente OAuth 2.0 Web, defina a variável `VITE_FIREBASE_AUTH_DOMAIN=despesas-orcin.vercel.app` na Vercel para ativar o proxy `/__/auth/*`.
 
-O app detecta automaticamente o domínio da Vercel e usa o proxy `/__/auth/*` configurado em `vercel.json`, evitando bloqueios de `sessionStorage` no iPhone.
 
 
 
