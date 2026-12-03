@@ -21,6 +21,7 @@ import {
 import type { ThemeMode } from '../hooks/useTheme';
 import type { NavTab, SmartAlert } from '../types/finance';
 import { formatBRL, formatMonthLong } from '../utils/format';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
@@ -104,6 +105,12 @@ export function Layout({
 
   const renderSidebarFooter = (isMobile = false) => (
     <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-4 space-y-3">
+      {/* PWA Install Action */}
+      <PWAInstallButton
+        variant="sidebar"
+        onActionComplete={isMobile ? () => setMobileMenuOpen(false) : undefined}
+      />
+
       {/* Theme Toggle */}
       <button
         type="button"
@@ -194,14 +201,13 @@ export function Layout({
             }}
             className="flex items-center gap-2.5 whitespace-nowrap"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 dark:bg-emerald-500/15 border border-emerald-500/30 text-white dark:text-emerald-400 shrink-0">
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
-                <path d="M4 16l5-5 4 4 7-8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M16 7h4v4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-              ClaraFluxo
+            <img
+              src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
+              alt="PLOÚTOS"
+              className="h-9 w-9 rounded-lg object-cover border border-amber-500/35 shadow-sm shrink-0"
+            />
+            <span className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+              PLOÚTOS
             </span>
           </a>
         </div>
@@ -248,15 +254,14 @@ export function Layout({
           />
           <aside className="fixed inset-y-0 left-0 w-64 bg-white dark:bg-[#0D1321] border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
             <div className="flex h-14 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 dark:bg-emerald-500/15 border border-emerald-500/30 text-white dark:text-emerald-400">
-                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
-                    <path d="M4 16l5-5 4 4 7-8" strokeLinecap="round" strokeLinejoin="round" />
-                    <path d="M16 7h4v4" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                  ClaraFluxo
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
+                  alt="PLOÚTOS"
+                  className="h-8 w-8 rounded-lg object-cover border border-amber-500/35 shadow-sm shrink-0"
+                />
+                <span className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+                  PLOÚTOS
                 </span>
               </div>
               <button
@@ -311,7 +316,7 @@ export function Layout({
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400 dark:text-slate-500">ClaraFluxo</span>
+              <span className="hidden sm:inline text-slate-400 dark:text-slate-500">PLOÚTOS</span>
               <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
                 /
               </span>
@@ -321,7 +326,10 @@ export function Layout({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Install App CTA (Android / iOS / Tablet) */}
+            <PWAInstallButton variant="header" />
+
             {/* Smart Due-Date Alerts Bell */}
             <div className="relative" ref={popoverRef}>
               <button
@@ -553,6 +561,8 @@ export function Layout({
           </div>
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

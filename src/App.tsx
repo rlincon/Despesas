@@ -116,9 +116,14 @@ export default function App() {
   if (!store.authReady) {
     return (
       <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <p className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-            ClaraFluxo
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <img
+            src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
+            alt="PLOÚTOS"
+            className="h-14 w-14 rounded-2xl object-cover border border-amber-500/40 shadow-lg"
+          />
+          <p className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+            PLOÚTOS
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Verificando conexão com o Firebase...
@@ -147,9 +152,14 @@ export default function App() {
   if (store.isCloudMode && store.dataLoading) {
     return (
       <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <p className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-            ClaraFluxo
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <img
+            src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
+            alt="PLOÚTOS"
+            className="h-14 w-14 rounded-2xl object-cover border border-amber-500/40 shadow-lg"
+          />
+          <p className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+            PLOÚTOS
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Carregando seus dados sincronizados...
@@ -214,6 +224,8 @@ export default function App() {
             onSelectMonth={setMonthKey}
             onNavigate={setActiveTab}
             onOpenLaunch={openLaunchModal}
+            onEditTransaction={openEditTransaction}
+            onDeleteTransaction={store.deleteTransaction}
             onPayTransaction={store.toggleTransactionPaid}
             onOpenPayInvoice={setInvoiceToPay}
             onDismissAlert={store.dismissAlert}
@@ -297,8 +309,10 @@ export default function App() {
         onClose={closeLaunchModal}
         onAddTransaction={store.addTransaction}
         onUpdateTransaction={store.updateTransaction}
+        onDeleteTransaction={store.deleteTransaction}
         onAddCardPurchase={store.addCardPurchase}
         onUpdateCardPurchase={store.updateCardPurchase}
+        onDeleteCardPurchase={store.deleteCardPurchase}
       />
 
       <PayInvoiceModal

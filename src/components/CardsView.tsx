@@ -177,7 +177,7 @@ export function CardsView({
                 <rect x="1" y="1" width="34" height="24" rx="4" stroke="currentColor" strokeWidth="1.4" fill="currentColor" fillOpacity="0.15" />
                 <path d="M12 1v24M24 1v24M1 13h34" stroke="currentColor" strokeWidth="1" strokeOpacity="0.6" />
               </svg>
-              <span className="text-xs font-semibold tracking-wide text-slate-300">ClaraFluxo</span>
+              <span className="text-xs font-semibold tracking-wider text-amber-300/90">PLOÚTOS</span>
             </div>
             <div>
               <p className="font-mono text-sm tracking-[0.2em] text-slate-300">•••• •••• •••• 0000</p>
@@ -408,83 +408,135 @@ export function CardsView({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
-                      <th className="py-3 pl-5 pr-3">Data compra</th>
-                      <th className="py-3 px-3">Estabelecimento / Descrição</th>
-                      <th className="py-3 px-3">Categoria</th>
-                      <th className="py-3 px-3">Parcela</th>
-                      <th className="py-3 px-3 text-right">Valor na fatura</th>
-                      <th className="py-3 pl-3 pr-5 text-right">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                    {activeInvoice.items.map((item) => {
-                      const cat = state.categories.find((c) => c.id === item.categoryId);
-                      return (
-                        <tr
-                          key={item.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                        >
-                          <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
-                            {formatShortDate(item.purchaseDate)}
-                          </td>
-                          <td className="py-3 px-3">
-                            <p className="font-medium text-slate-900 dark:text-slate-100">
+              <>
+                {/* Mobile Stacked Cards */}
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80 md:hidden">
+                  {activeInvoice.items.map((item) => {
+                    const cat = state.categories.find((c) => c.id === item.categoryId);
+                    return (
+                      <div key={item.id} className="p-4 space-y-2.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                               {item.description}
                             </p>
-                            {item.installmentTotal && (
-                              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                                Total da compra: {formatBRL(item.totalPurchaseAmount)}
-                              </p>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
-                            {cat?.name ?? 'Outros'}
-                          </td>
-                          <td className="whitespace-nowrap py-3 px-3 font-mono text-xs text-slate-600 dark:text-slate-400">
-                            {item.installmentTotal
-                              ? `${item.installmentNumber}/${item.installmentTotal}`
-                              : item.recurrenceMode === 'fixed'
-                                ? 'Assinatura'
-                                : 'À vista'}
-                          </td>
-                          <td className="whitespace-nowrap py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              {formatShortDate(item.purchaseDate)} · {cat?.name ?? 'Outros'} ·{' '}
+                              {item.installmentTotal
+                                ? `${item.installmentNumber}/${item.installmentTotal}`
+                                : item.recurrenceMode === 'fixed'
+                                  ? 'Assinatura'
+                                  : 'À vista'}
+                            </p>
+                          </div>
+                          <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 shrink-0">
                             {formatBRL(item.amount)}
-                          </td>
-                          <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={activeInvoice.status === 'paid'}
-                                onClick={() => onEditPurchase(item)}
-                                aria-label={`Editar compra ${item.description}`}
-                                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={activeInvoice.status === 'paid'}
-                                onClick={() => {
-                                  if (item.seriesId) setConfirmDeletePurchase(item);
-                                  else onDeletePurchase(item.id, false);
-                                }}
-                                aria-label={`Excluir compra ${item.description}`}
-                                className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-35 disabled:cursor-not-allowed"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={activeInvoice.status === 'paid'}
+                            onClick={() => onEditPurchase(item)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeInvoice.status === 'paid'}
+                            onClick={() => setConfirmDeletePurchase(item)}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Excluir
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                        <th className="py-3 pl-5 pr-3">Data compra</th>
+                        <th className="py-3 px-3">Estabelecimento / Descrição</th>
+                        <th className="py-3 px-3">Categoria</th>
+                        <th className="py-3 px-3">Parcela</th>
+                        <th className="py-3 px-3 text-right">Valor na fatura</th>
+                        <th className="py-3 pl-3 pr-5 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+                      {activeInvoice.items.map((item) => {
+                        const cat = state.categories.find((c) => c.id === item.categoryId);
+                        return (
+                          <tr
+                            key={item.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
+                              {formatShortDate(item.purchaseDate)}
+                            </td>
+                            <td className="py-3 px-3">
+                              <p className="font-medium text-slate-900 dark:text-slate-100">
+                                {item.description}
+                              </p>
+                              {item.installmentTotal && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                                  Total da compra: {formatBRL(item.totalPurchaseAmount)}
+                                </p>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
+                              {cat?.name ?? 'Outros'}
+                            </td>
+                            <td className="whitespace-nowrap py-3 px-3 font-mono text-xs text-slate-600 dark:text-slate-400">
+                              {item.installmentTotal
+                                ? `${item.installmentNumber}/${item.installmentTotal}`
+                                : item.recurrenceMode === 'fixed'
+                                  ? 'Assinatura'
+                                  : 'À vista'}
+                            </td>
+                            <td className="whitespace-nowrap py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                              {formatBRL(item.amount)}
+                            </td>
+                            <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={activeInvoice.status === 'paid'}
+                                  onClick={() => onEditPurchase(item)}
+                                  aria-label={`Editar compra ${item.description}`}
+                                  title="Editar compra"
+                                  className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={activeInvoice.status === 'paid'}
+                                  onClick={() => setConfirmDeletePurchase(item)}
+                                  aria-label={`Excluir compra ${item.description}`}
+                                  title="Excluir compra"
+                                  className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-35 disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </>
@@ -658,7 +710,7 @@ export function CardsView({
         </div>
       )}
 
-      {/* Delete purchase series confirmation */}
+      {/* Delete purchase confirmation (single & installment series) */}
       {confirmDeletePurchase && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
@@ -668,32 +720,66 @@ export function CardsView({
         >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
             <h3 id="delete-purchase-title" className="text-base font-semibold text-slate-900 dark:text-white">
-              Excluir compra parcelada
+              {confirmDeletePurchase.seriesId ? 'Excluir compra parcelada' : 'Excluir compra do cartão'}
             </h3>
-            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-              <strong className="text-slate-900 dark:text-slate-200">{confirmDeletePurchase.description}</strong> possui outras parcelas em faturas futuras.
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {confirmDeletePurchase.seriesId ? (
+                <>
+                  <strong className="text-slate-900 dark:text-slate-200">
+                    {confirmDeletePurchase.description}
+                  </strong>{' '}
+                  ({formatBRL(confirmDeletePurchase.amount)}) possui outras parcelas em faturas futuras.
+                </>
+              ) : (
+                <>
+                  Deseja apagar{' '}
+                  <strong className="text-slate-900 dark:text-slate-200">
+                    {confirmDeletePurchase.description}
+                  </strong>{' '}
+                  no valor de{' '}
+                  <strong className="font-mono text-slate-900 dark:text-slate-200">
+                    {formatBRL(confirmDeletePurchase.amount)}
+                  </strong>
+                  ?
+                </>
+              )}
             </p>
             <div className="mt-5 flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onDeletePurchase(confirmDeletePurchase.id, false);
-                  setConfirmDeletePurchase(null);
-                }}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Excluir apenas esta parcela
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeletePurchase(confirmDeletePurchase.id, true);
-                  setConfirmDeletePurchase(null);
-                }}
-                className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
-              >
-                Excluir todas as parcelas
-              </button>
+              {confirmDeletePurchase.seriesId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeletePurchase(confirmDeletePurchase.id, false);
+                      setConfirmDeletePurchase(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Excluir apenas esta parcela
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeletePurchase(confirmDeletePurchase.id, true);
+                      setConfirmDeletePurchase(null);
+                    }}
+                    className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Excluir todas as parcelas
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeletePurchase(confirmDeletePurchase.id, false);
+                    setConfirmDeletePurchase(null);
+                  }}
+                  className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Sim, apagar compra
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setConfirmDeletePurchase(null)}

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface SignInScreenProps {
   loading: boolean;
@@ -67,16 +68,20 @@ export function SignInScreen({
 
       <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-8 space-y-6 fintech-hero-surface">
         <div className="space-y-3">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 dark:bg-emerald-500/15 border border-emerald-500/30 text-white dark:text-emerald-400">
-              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                <path d="M4 16l5-5 4 4 7-8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M16 7h4v4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-              ClaraFluxo
-            </span>
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
+              alt="PLOÚTOS"
+              className="h-12 w-12 rounded-xl object-cover border border-amber-500/40 shadow-md shrink-0"
+            />
+            <div>
+              <span className="block text-xl font-bold tracking-wide text-slate-900 dark:text-white leading-tight">
+                PLOÚTOS
+              </span>
+              <span className="block text-[11px] font-medium text-amber-700 dark:text-amber-400/90">
+                Prosperidade &amp; Controle Financeiro
+              </span>
+            </div>
           </div>
 
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
@@ -181,8 +186,12 @@ export function SignInScreen({
           >
             Usar apenas neste dispositivo (sem sincronizar)
           </button>
+
+          <PWAInstallButton variant="signin" />
         </div>
       </div>
+
+      <OfflineIndicator />
     </div>
   );
 }

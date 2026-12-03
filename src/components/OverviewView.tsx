@@ -9,14 +9,18 @@ import {
   Eye,
   EyeOff,
   Landmark,
+  Pencil,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
   AppState,
   CardInvoiceSummary,
+  MonthLedgerRow,
   NavTab,
   SmartAlert,
+  Transaction,
 } from '../types/finance';
 import {
   getAccountBalances,
@@ -40,6 +44,8 @@ interface OverviewViewProps {
   onSelectMonth: (monthKey: string) => void;
   onNavigate: (tab: NavTab) => void;
   onOpenLaunch: (mode: LaunchMode, cardId?: string) => void;
+  onEditTransaction: (tx: Transaction) => void;
+  onDeleteTransaction: (txId: string, deleteSeries: boolean) => void;
   onPayTransaction: (txId: string) => void;
   onOpenPayInvoice: (invoice: CardInvoiceSummary) => void;
   onDismissAlert: (alertId: string) => void;
@@ -55,11 +61,15 @@ export function OverviewView({
   onSelectMonth,
   onNavigate,
   onOpenLaunch,
+  onEditTransaction,
+  onDeleteTransaction,
   onPayTransaction,
   onOpenPayInvoice,
   onDismissAlert,
 }: OverviewViewProps) {
   const [catFilter, setCatFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [listFilter, setListFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [confirmDeleteRow, setConfirmDeleteRow] = useState<MonthLedgerRow | null>(null);
 
   const money = (value: number, options?: { signed?: boolean }) =>
     hideValues ? 'R$ •••••' : formatBRL(value, options);
@@ -108,9 +118,13 @@ export function OverviewView({
     invoice: getCardInvoiceSummary(card, monthKey, state.cardPurchases, state.paidInvoices, referenceDate),
   }));
 
-  const upcomingUnpaid = ledger
-    .filter((r) => (r.kind === 'expense' || r.kind === 'invoice_payment') && !r.paid)
-    .slice(0, 5);
+  const recentMonthEntries = ledger
+    .filter((r) => {
+      if (listFilter === 'expense') return r.kind === 'expense' || r.kind === 'invoice_payment';
+      if (listFilter === 'income') return r.kind === 'income';
+      return r.kind === 'expense' || r.kind === 'income' || r.kind === 'invoice_payment';
+    })
+    .slice(0, 6);
 
   const urgentAlerts = alerts.slice(0, 3);
 
@@ -416,32 +430,57 @@ export function OverviewView({
         </section>
       </div>
 
-      {/* Bottom Essentials Row: Upcoming Bills + Accounts & Cards */}
+      {/* Bottom Essentials Row: Monthly Entries (Edit/Delete) + Accounts & Cards */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 lg:col-span-7">
-          <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Próximos Vencimentos
+              Lançamentos do Mês
             </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('expenses')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
-            >
-              Ver lançamentos
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-900 p-0.5">
+                {[
+                  { id: 'all' as const, label: 'Todos' },
+                  { id: 'expense' as const, label: 'Despesas' },
+                  { id: 'income' as const, label: 'Receitas' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setListFilter(opt.id)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      listFilter === opt.id
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('expenses')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                Ver todos
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
-          {upcomingUnpaid.length === 0 ? (
+          {recentMonthEntries.length === 0 ? (
             <div className="flex items-center gap-2.5 py-4 text-xs text-slate-500 dark:text-slate-400">
               <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-              <span>Nenhuma conta pendente em {formatMonthLong(monthKey)}.</span>
+              <span>Nenhum lançamento registrado em {formatMonthLong(monthKey)}.</span>
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {upcomingUnpaid.map((row) => {
-                const isOverdue = row.date < referenceDate;
+              {recentMonthEntries.map((row) => {
+                const isOverdue = !row.paid && row.kind !== 'income' && row.date < referenceDate;
+                const isIncome = row.kind === 'income';
+                const isInvoice = row.kind === 'invoice_payment';
+
                 return (
                   <div
                     key={row.id}
@@ -458,41 +497,80 @@ export function OverviewView({
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         <span className={isOverdue ? 'text-rose-600 dark:text-rose-400 font-medium' : ''}>
-                          {isOverdue ? 'Vencido em ' : 'Vence '}
+                          {isIncome ? 'Receita · ' : isOverdue ? 'Vencido em ' : 'Vence '}
                           {formatShortDate(row.date)}
                         </span>
+                        {row.paid ? ' · Conciliado' : ''}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`font-mono text-sm font-semibold tabular-nums ${
+                          isIncome
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {isIncome ? '+' : '-'}
                         {money(row.amount)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (row.source === 'card_invoice' && row.cardId && row.invoiceMonth) {
+
+                      {row.source === 'card_invoice' && row.cardId && row.invoiceMonth ? (
+                        <button
+                          type="button"
+                          onClick={() => {
                             const card = state.cards.find((c) => c.id === row.cardId);
                             if (card) {
                               onOpenPayInvoice(
                                 getCardInvoiceSummary(
                                   card,
-                                  row.invoiceMonth,
+                                  row.invoiceMonth!,
                                   state.cardPurchases,
                                   state.paidInvoices,
                                   referenceDate,
                                 ),
                               );
                             }
-                          } else {
-                            onPayTransaction(row.id);
-                          }
-                        }}
-                        aria-label={`Pagar ${row.description}`}
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
-                      >
-                        {row.source === 'card_invoice' ? 'Pagar fatura' : 'Conciliar'}
-                      </button>
+                          }}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+                        >
+                          Pagar fatura
+                        </button>
+                      ) : !isInvoice ? (
+                        <>
+                          {!row.paid && (
+                            <button
+                              type="button"
+                              onClick={() => onPayTransaction(row.id)}
+                              aria-label={`Conciliar ${row.description}`}
+                              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+                            >
+                              Conciliar
+                            </button>
+                          )}
+                          {row.transactionRef && (
+                            <button
+                              type="button"
+                              onClick={() => onEditTransaction(row.transactionRef!)}
+                              aria-label={`Editar ${row.description}`}
+                              title="Editar lançamento"
+                              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100 transition-colors"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteRow(row)}
+                            aria-label={`Excluir ${row.description}`}
+                            title="Excluir lançamento"
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -572,6 +650,92 @@ export function OverviewView({
           </div>
         </section>
       </div>
+
+      {/* Delete confirmation dialog from Overview */}
+      {confirmDeleteRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="overview-delete-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3 id="overview-delete-title" className="text-base font-semibold text-slate-900 dark:text-white">
+              {confirmDeleteRow.seriesId
+                ? 'Excluir lançamento repetido'
+                : confirmDeleteRow.kind === 'income'
+                  ? 'Excluir receita'
+                  : 'Excluir despesa'}
+            </h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {confirmDeleteRow.seriesId ? (
+                <>
+                  <strong className="text-slate-900 dark:text-slate-200">
+                    {confirmDeleteRow.description}
+                  </strong>{' '}
+                  ({formatBRL(confirmDeleteRow.amount)}) faz parte de uma série recorrente ou parcelada. O que deseja excluir?
+                </>
+              ) : (
+                <>
+                  Deseja apagar{' '}
+                  <strong className="text-slate-900 dark:text-slate-200">
+                    {confirmDeleteRow.description}
+                  </strong>{' '}
+                  no valor de{' '}
+                  <strong className="font-mono text-slate-900 dark:text-slate-200">
+                    {formatBRL(confirmDeleteRow.amount)}
+                  </strong>
+                  ?
+                </>
+              )}
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              {confirmDeleteRow.seriesId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteTransaction(confirmDeleteRow.id, false);
+                      setConfirmDeleteRow(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Excluir apenas este mês
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteTransaction(confirmDeleteRow.id, true);
+                      setConfirmDeleteRow(null);
+                    }}
+                    className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Excluir todas as parcelas/repetições
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteTransaction(confirmDeleteRow.id, false);
+                    setConfirmDeleteRow(null);
+                  }}
+                  className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Sim, apagar lançamento
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteRow(null)}
+                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

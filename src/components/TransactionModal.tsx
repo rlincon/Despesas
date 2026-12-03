@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import type {
   BankAccount,
   CardPurchase,
@@ -40,8 +40,10 @@ interface TransactionModalProps {
   onClose: () => void;
   onAddTransaction: (payload: AddTransactionPayload) => void;
   onUpdateTransaction: (txId: string, payload: UpdateTransactionPayload) => void;
+  onDeleteTransaction?: (txId: string, deleteSeries: boolean) => void;
   onAddCardPurchase: (payload: AddCardPurchasePayload) => void;
   onUpdateCardPurchase: (purchaseId: string, payload: UpdateCardPurchasePayload) => void;
+  onDeleteCardPurchase?: (purchaseId: string, deleteSeries: boolean) => void;
 }
 
 export function TransactionModal({
@@ -59,8 +61,10 @@ export function TransactionModal({
   onClose,
   onAddTransaction,
   onUpdateTransaction,
+  onDeleteTransaction,
   onAddCardPurchase,
   onUpdateCardPurchase,
+  onDeleteCardPurchase,
 }: TransactionModalProps) {
   const isEditing = Boolean(editingTransaction || editingPurchase);
 
@@ -75,6 +79,7 @@ export function TransactionModal({
   const [recurrenceMode, setRecurrenceMode] = useState<RecurrenceMode>('single');
   const [repeatCount, setRepeatCount] = useState('3');
   const [amountIsTotal, setAmountIsTotal] = useState(true);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState('');
 
   const availableCategories = useMemo(
@@ -87,6 +92,8 @@ export function TransactionModal({
 
   useEffect(() => {
     if (!open) return;
+
+    setConfirmDeleteOpen(false);
 
     if (editingTransaction) {
       setMode(editingTransaction.kind === 'income' ? 'income' : 'account_expense');
@@ -570,20 +577,101 @@ export function TransactionModal({
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
-            >
-              {isEditing ? 'Salvar Alterações' : 'Salvar Lançamento'}
-            </button>
+          {isEditing && confirmDeleteOpen && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-3.5 space-y-2.5">
+              <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+                {(editingTransaction?.seriesId || editingPurchase?.seriesId)
+                  ? 'Este lançamento faz parte de uma série repetida/parcelada. Como deseja apagar?'
+                  : `Tem certeza que deseja apagar ${mode === 'income' ? 'esta receita' : 'esta despesa'}?`}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {(editingTransaction?.seriesId || editingPurchase?.seriesId) ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editingTransaction && onDeleteTransaction) {
+                          onDeleteTransaction(editingTransaction.id, false);
+                        } else if (editingPurchase && onDeleteCardPurchase) {
+                          onDeleteCardPurchase(editingPurchase.id, false);
+                        }
+                        onClose();
+                      }}
+                      className="rounded-lg border border-rose-300 dark:border-rose-500/40 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-200 hover:bg-rose-50 dark:hover:bg-rose-500/20 transition-colors"
+                    >
+                      Apenas este mês
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editingTransaction && onDeleteTransaction) {
+                          onDeleteTransaction(editingTransaction.id, true);
+                        } else if (editingPurchase && onDeleteCardPurchase) {
+                          onDeleteCardPurchase(editingPurchase.id, true);
+                        }
+                        onClose();
+                      }}
+                      className="rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+                    >
+                      Todas as parcelas/repetições
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingTransaction && onDeleteTransaction) {
+                        onDeleteTransaction(editingTransaction.id, false);
+                      } else if (editingPurchase && onDeleteCardPurchase) {
+                        onDeleteCardPurchase(editingPurchase.id, false);
+                      }
+                      onClose();
+                    }}
+                    className="rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+                  >
+                    Sim, apagar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(false)}
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
+            {isEditing && ((editingTransaction && onDeleteTransaction) || (editingPurchase && onDeleteCardPurchase)) ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Excluir
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
+              >
+                {isEditing ? 'Salvar Alterações' : 'Salvar Lançamento'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
