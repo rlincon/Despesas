@@ -63,7 +63,7 @@ export function PWAInstallButton({
     guideOpen && typeof document !== 'undefined'
       ? createPortal(
           <div
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-950/75 sm:p-4 backdrop-blur-xs overscroll-contain"
             role="dialog"
             aria-modal="true"
             aria-labelledby="pwa-install-guide-title"
@@ -71,8 +71,8 @@ export function PWAInstallButton({
               if (e.target === e.currentTarget) closeGuide();
             }}
           >
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+            <div className="flex flex-col w-full sm:max-w-md max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden">
+              <div className="shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
                 <div className="flex items-center gap-3">
                   <img
                     src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
@@ -101,7 +101,7 @@ export function PWAInstallButton({
                 </button>
               </div>
 
-            <div className="p-5 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
               {/* iOS / iPadOS Section (prioritized on iOS, also shown as reference) */}
               <div
                 className={`rounded-xl border p-4 space-y-2.5 ${
@@ -188,6 +188,9 @@ export function PWAInstallButton({
                 </ol>
               </div>
 
+            </div>
+
+            <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-5 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 onClick={closeGuide}

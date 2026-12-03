@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
+import { HellenicBackdrop, HellenicMeanderBorder } from './HellenicBackdrop';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface SignInScreenProps {
@@ -46,12 +47,14 @@ export function SignInScreen({
   }
 
   return (
-    <div className="relative min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex items-center justify-center px-4 py-10">
+    <div className="relative min-h-screen text-slate-900 dark:text-slate-100 flex items-center justify-center px-4 py-10 overflow-hidden">
+      <HellenicBackdrop intensity="hero" />
+
       <button
         type="button"
         onClick={onToggleTheme}
         aria-label={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
-        className="absolute right-5 top-5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+        className="absolute right-5 top-5 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 dark:border-amber-500/25 bg-white/85 dark:bg-[#111827]/85 backdrop-blur-md px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
       >
         {theme === 'dark' ? (
           <>
@@ -66,20 +69,22 @@ export function SignInScreen({
         )}
       </button>
 
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-8 space-y-6 fintech-hero-surface">
+      <div className="relative z-10 w-full max-w-md rounded-2xl border border-slate-200/90 dark:border-amber-500/25 overflow-hidden shadow-2xl fintech-hero-surface">
+        <HellenicMeanderBorder />
+        <div className="p-7 sm:p-8 space-y-6">
         <div className="space-y-3">
           <div className="flex items-center gap-3">
             <img
               src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
               alt="PLOÚTOS"
-              className="h-12 w-12 rounded-xl object-cover border border-amber-500/40 shadow-md shrink-0"
+              className="h-12 w-12 rounded-xl object-cover border border-amber-500/45 shadow-md shrink-0"
             />
             <div>
-              <span className="block text-xl font-bold tracking-wide text-slate-900 dark:text-white leading-tight">
+              <span className="block font-display text-xl font-bold tracking-[0.14em] text-slate-900 dark:text-amber-50 leading-tight">
                 PLOÚTOS
               </span>
               <span className="block text-[11px] font-medium text-amber-700 dark:text-amber-400/90">
-                Prosperidade &amp; Controle Financeiro
+                Prosperidade &amp; Precisão Financeira
               </span>
             </div>
           </div>
@@ -188,6 +193,7 @@ export function SignInScreen({
           </button>
 
           <PWAInstallButton variant="signin" />
+        </div>
         </div>
       </div>
 

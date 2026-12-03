@@ -545,13 +545,16 @@ export function CardsView({
       {/* Add / Edit Card Modal */}
       {showCardModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 sm:p-4 backdrop-blur-xs overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-card-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCardModal(false);
+          }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4">
+          <div className="flex flex-col w-full sm:max-w-md max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3.5 sm:py-4">
               <h3 id="add-card-title" className="text-base font-semibold text-slate-900 dark:text-white">
                 {editingCard ? 'Editar Cartão de Crédito' : 'Novo Cartão de Crédito'}
               </h3>
@@ -561,10 +564,11 @@ export function CardsView({
                 aria-label="Fechar modal de cartão"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveCard} className="space-y-4 px-6 py-5">
+            <form onSubmit={handleSaveCard} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 px-4 sm:px-6 py-4 sm:py-5">
               <div>
                 <label htmlFor="card-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Nome do cartão
@@ -652,17 +656,18 @@ export function CardsView({
                   ))}
                 </select>
               </div>
-              <div className="flex justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
+              </div>
+              <div className="shrink-0 flex justify-end gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 sm:px-6 py-3 sm:py-4 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setShowCardModal(false)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="flex-1 sm:flex-initial rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
+                  className="flex-1 sm:flex-initial rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
                 >
                   {editingCard ? 'Salvar Alterações' : 'Salvar Cartão'}
                 </button>

@@ -21,6 +21,7 @@ import {
 import type { ThemeMode } from '../hooks/useTheme';
 import type { NavTab, SmartAlert } from '../types/finance';
 import { formatBRL, formatMonthLong } from '../utils/format';
+import { HellenicBackdrop, HellenicMeanderBorder } from './HellenicBackdrop';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] = [
@@ -104,7 +105,7 @@ export function Layout({
   }, [alertsOpen]);
 
   const renderSidebarFooter = (isMobile = false) => (
-    <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-4 space-y-3">
+    <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3">
       {/* PWA Install Action */}
       <PWAInstallButton
         variant="sidebar"
@@ -189,10 +190,13 @@ export function Layout({
   );
 
   return (
-    <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex">
+    <div className="relative min-h-screen text-slate-900 dark:text-slate-100 flex">
+      <HellenicBackdrop intensity="workspace" />
+
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0D1321]">
-        <div className="flex h-16 items-center px-6 border-b border-slate-200 dark:border-slate-800/90">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:z-20 border-r border-slate-200/80 dark:border-amber-500/15 bg-white/86 dark:bg-[#0B101D]/84 backdrop-blur-xl">
+        <HellenicMeanderBorder />
+        <div className="flex h-16 items-center px-6 border-b border-slate-200/80 dark:border-slate-800/80">
           <a
             href="#overview"
             onClick={(e) => {
@@ -204,9 +208,9 @@ export function Layout({
             <img
               src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
               alt="PLOÚTOS"
-              className="h-9 w-9 rounded-lg object-cover border border-amber-500/35 shadow-sm shrink-0"
+              className="h-9 w-9 rounded-lg object-cover border border-amber-500/40 shadow-sm shrink-0"
             />
-            <span className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+            <span className="font-display text-base font-bold tracking-[0.12em] text-slate-900 dark:text-amber-50">
               PLOÚTOS
             </span>
           </a>
@@ -252,15 +256,16 @@ export function Layout({
             className="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 w-64 bg-white dark:bg-[#0D1321] border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
-            <div className="flex h-14 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
+          <aside className="fixed inset-y-0 left-0 w-64 bg-white/94 dark:bg-[#0B101D]/94 backdrop-blur-xl border-r border-slate-200 dark:border-amber-500/15 shadow-2xl flex flex-col pt-[env(safe-area-inset-top)]">
+            <HellenicMeanderBorder />
+            <div className="flex h-14 shrink-0 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
                   alt="PLOÚTOS"
-                  className="h-8 w-8 rounded-lg object-cover border border-amber-500/35 shadow-sm shrink-0"
+                  className="h-8 w-8 rounded-lg object-cover border border-amber-500/40 shadow-sm shrink-0"
                 />
-                <span className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+                <span className="font-display text-base font-bold tracking-[0.12em] text-slate-900 dark:text-amber-50">
                   PLOÚTOS
                 </span>
               </div>
@@ -303,9 +308,9 @@ export function Layout({
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="relative z-10 flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Bar Contract: Breadcrumb on left, functional Alerts + 1 Primary CTA on right */}
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0B101D]/90 px-4 sm:px-8 backdrop-blur-md">
+        <header className="sticky top-0 z-30 flex min-h-14 sm:min-h-16 pt-[env(safe-area-inset-top)] items-center justify-between gap-2 sm:gap-4 border-b border-slate-200/80 dark:border-amber-500/15 bg-white/82 dark:bg-[#0B101D]/80 px-3 sm:px-8 backdrop-blur-xl">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -316,7 +321,7 @@ export function Layout({
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400 dark:text-slate-500">PLOÚTOS</span>
+              <span className="hidden sm:inline font-display tracking-[0.08em] text-amber-700/90 dark:text-amber-400/90">PLOÚTOS</span>
               <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
                 /
               </span>
@@ -477,9 +482,9 @@ export function Layout({
         </header>
 
         {/* Workspace Toolbar: Month Navigator */}
-        <main className="flex-1 px-4 py-6 sm:px-8 max-w-[1280px] w-full mx-auto">
+        <main className="hellenic-workspace flex-1 px-4 py-6 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8 max-w-[1280px] w-full mx-auto">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-1">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 dark:border-amber-500/20 bg-white/88 dark:bg-[#111827]/84 backdrop-blur-md p-1">
               <button
                 type="button"
                 onClick={onPrevMonth}

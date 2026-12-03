@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AccountsView } from './components/AccountsView';
 import { CardsView } from './components/CardsView';
 import { ExpensesView } from './components/ExpensesView';
+import { HellenicBackdrop } from './components/HellenicBackdrop';
 import { Layout } from './components/Layout';
 import { OverviewView } from './components/OverviewView';
 import { PayInvoiceModal } from './components/PayInvoiceModal';
@@ -115,17 +116,18 @@ export default function App() {
   // Wait for Firebase Auth initialization
   if (!store.authReady) {
     return (
-      <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
-        <div className="flex flex-col items-center text-center space-y-2.5">
+      <div className="relative min-h-screen flex items-center justify-center p-6">
+        <HellenicBackdrop intensity="hero" />
+        <div className="relative z-10 flex flex-col items-center text-center space-y-2.5">
           <img
             src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
             alt="PLOÚTOS"
             className="h-14 w-14 rounded-2xl object-cover border border-amber-500/40 shadow-lg"
           />
-          <p className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+          <p className="font-display text-base font-bold tracking-[0.14em] text-slate-900 dark:text-amber-50">
             PLOÚTOS
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             Verificando conexão com o Firebase...
           </p>
         </div>
@@ -151,17 +153,18 @@ export default function App() {
   // Loading initial cloud data after authentication
   if (store.isCloudMode && store.dataLoading) {
     return (
-      <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#090D16] flex items-center justify-center p-6">
-        <div className="flex flex-col items-center text-center space-y-2.5">
+      <div className="relative min-h-screen flex items-center justify-center p-6">
+        <HellenicBackdrop intensity="hero" />
+        <div className="relative z-10 flex flex-col items-center text-center space-y-2.5">
           <img
             src="/assets/aistudio/1796257244297_2_76d87dcd.jpg"
             alt="PLOÚTOS"
             className="h-14 w-14 rounded-2xl object-cover border border-amber-500/40 shadow-lg"
           />
-          <p className="text-base font-bold tracking-wide text-slate-900 dark:text-white">
+          <p className="font-display text-base font-bold tracking-[0.14em] text-slate-900 dark:text-amber-50">
             PLOÚTOS
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             Carregando seus dados sincronizados...
           </p>
         </div>
