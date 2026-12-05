@@ -199,12 +199,17 @@ export function CategoryBarChart({
       {items.map((item) => {
         const widthPct = Math.max(2, (item.amount / maxAmount) * 100);
         const isIncome = item.kind === 'income';
-        const barColor = isIncome ? '#10B981' : '#F43F5E';
+        const barColor = item.color || (isIncome ? '#10B981' : '#F43F5E');
 
         return (
           <div key={`${item.kind}-${item.categoryId}`} role="listitem" className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="h-2.5 w-2.5 rounded-[3px] shrink-0"
+                  style={{ backgroundColor: barColor }}
+                  aria-hidden="true"
+                />
                 <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
                   {item.name}
                 </span>

@@ -172,6 +172,12 @@ export interface UpdateCardPayload {
   color?: string;
 }
 
+export interface UpdateCategoryPayload {
+  name: string;
+  color: string;
+  budget?: number;
+}
+
 export function useFinanceStore() {
   const referenceDate = getTodayISO();
 
@@ -1330,8 +1336,8 @@ export function useFinanceStore() {
   );
 
   const addCategory = useCallback(
-    async (category: Omit<Category, 'id'>) => {
-      const id = `cat_${Date.now()}`;
+    async (category: Omit<Category, 'id'>): Promise<Category> => {
+      const id = `cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       const clean: Category = {
         id,
         name: sanitizeString(category.name, 60, 'Categoria'),
@@ -1342,7 +1348,7 @@ export function useFinanceStore() {
 
       if (!isCloudMode || !user) {
         setState((prev) => ({ ...prev, categories: [...prev.categories, clean] }));
-        return;
+        return clean;
       }
 
       const uid = user.uid;
@@ -1360,8 +1366,105 @@ export function useFinanceStore() {
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
+      return clean;
     },
     [isCloudMode, user],
+  );
+
+  const updateCategory = useCallback(
+    async (categoryId: string, payload: UpdateCategoryPayload) => {
+      const existing = state.categories.find((c) => c.id === categoryId);
+      const cleanName = sanitizeString(payload.name, 60, existing?.name || 'Categoria');
+      const cleanColor = sanitizeColor(payload.color);
+      const cleanBudget = roundCents(Math.max(0, payload.budget ?? existing?.budget ?? 0));
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          categories: prev.categories.map((c) =>
+            c.id === categoryId
+              ? { ...c, name: cleanName, color: cleanColor, budget: cleanBudget }
+              : c,
+          ),
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/categories/${categoryId}`;
+      try {
+        await updateDoc(doc(db, 'users', uid, 'categories', categoryId), {
+          name: cleanName,
+          color: cleanColor,
+          budget: cleanBudget,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [isCloudMode, user, state.categories],
+  );
+
+  const deleteCategory = useCallback(
+    async (categoryId: string, reassignToCategoryId?: string) => {
+      if (categoryId === INVOICE_CATEGORY_ID) return;
+      const nextTargetId =
+        reassignToCategoryId && reassignToCategoryId !== categoryId
+          ? reassignToCategoryId
+          : undefined;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          categories: prev.categories.filter((c) => c.id !== categoryId),
+          transactions: nextTargetId
+            ? prev.transactions.map((t) =>
+                t.categoryId === categoryId ? { ...t, categoryId: nextTargetId } : t,
+              )
+            : prev.transactions,
+          cardPurchases: nextTargetId
+            ? prev.cardPurchases.map((p) =>
+                p.categoryId === categoryId ? { ...p, categoryId: nextTargetId } : p,
+              )
+            : prev.cardPurchases,
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/categories/${categoryId}`;
+      try {
+        const affectedTx = nextTargetId
+          ? state.transactions.filter((t) => t.categoryId === categoryId)
+          : [];
+        const affectedPurchases = nextTargetId
+          ? state.cardPurchases.filter((p) => p.categoryId === categoryId)
+          : [];
+
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'users', uid, 'categories', categoryId));
+
+        if (nextTargetId) {
+          for (const tx of affectedTx) {
+            batch.update(doc(db, 'users', uid, 'transactions', tx.id), {
+              categoryId: nextTargetId,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          for (const purchase of affectedPurchases) {
+            batch.update(doc(db, 'users', uid, 'cardPurchases', purchase.id), {
+              categoryId: nextTargetId,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user, state.transactions, state.cardPurchases],
   );
 
   const updateCategoryBudget = useCallback(
@@ -1563,6 +1666,8 @@ export function useFinanceStore() {
     updateCard,
     deleteCard,
     addCategory,
+    updateCategory,
+    deleteCategory,
     updateCategoryBudget,
     setAlertLeadDays,
     dismissAlert,

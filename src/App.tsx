@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AccountsView } from './components/AccountsView';
 import { CardsView } from './components/CardsView';
+import { CategoriesView } from './components/CategoriesView';
 import { ExpensesView } from './components/ExpensesView';
 import { HellenicBackdrop } from './components/HellenicBackdrop';
 import { Layout } from './components/Layout';
@@ -285,14 +286,24 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'categories' && (
+          <CategoriesView
+            state={state}
+            monthKey={monthKey}
+            onAddCategory={store.addCategory}
+            onUpdateCategory={store.updateCategory}
+            onDeleteCategory={store.deleteCategory}
+            onNavigate={setActiveTab}
+          />
+        )}
+
         {activeTab === 'reports' && (
           <ReportsView
             state={state}
             monthKey={monthKey}
             referenceDate={referenceDate}
             onSelectMonth={setMonthKey}
-            onAddCategory={store.addCategory}
-            onUpdateCategoryBudget={store.updateCategoryBudget}
+            onNavigate={setActiveTab}
           />
         )}
       </Layout>
@@ -316,6 +327,7 @@ export default function App() {
         onAddCardPurchase={store.addCardPurchase}
         onUpdateCardPurchase={store.updateCardPurchase}
         onDeleteCardPurchase={store.deleteCardPurchase}
+        onAddCategory={store.addCategory}
       />
 
       <PayInvoiceModal

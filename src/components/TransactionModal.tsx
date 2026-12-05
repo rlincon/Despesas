@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import type {
   BankAccount,
   CardPurchase,
@@ -44,6 +44,7 @@ interface TransactionModalProps {
   onAddCardPurchase: (payload: AddCardPurchasePayload) => void;
   onUpdateCardPurchase: (purchaseId: string, payload: UpdateCardPurchasePayload) => void;
   onDeleteCardPurchase?: (purchaseId: string, deleteSeries: boolean) => void;
+  onAddCategory?: (category: Omit<Category, 'id'>) => Promise<Category> | Category | void;
 }
 
 export function TransactionModal({
@@ -65,6 +66,7 @@ export function TransactionModal({
   onAddCardPurchase,
   onUpdateCardPurchase,
   onDeleteCardPurchase,
+  onAddCategory,
 }: TransactionModalProps) {
   const isEditing = Boolean(editingTransaction || editingPurchase);
 
@@ -80,13 +82,17 @@ export function TransactionModal({
   const [repeatCount, setRepeatCount] = useState('3');
   const [amountIsTotal, setAmountIsTotal] = useState(true);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [quickCatOpen, setQuickCatOpen] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
   const [error, setError] = useState('');
 
   const availableCategories = useMemo(
     () =>
-      categories.filter((c) =>
-        mode === 'income' ? c.kind === 'income' : c.kind === 'expense' && c.id !== 'cat-fatura',
-      ),
+      categories
+        .filter((c) =>
+          mode === 'income' ? c.kind === 'income' : c.kind === 'expense' && c.id !== 'cat-fatura',
+        )
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     [categories, mode],
   );
 
@@ -103,6 +109,8 @@ export function TransactionModal({
     if (!open) return;
 
     setConfirmDeleteOpen(false);
+    setQuickCatOpen(false);
+    setQuickCatName('');
 
     if (editingTransaction) {
       setMode(editingTransaction.kind === 'income' ? 'income' : 'account_expense');
@@ -233,6 +241,10 @@ export function TransactionModal({
     }
     if (!date) {
       setError('Selecione uma data válida.');
+      return;
+    }
+    if (!categoryId) {
+      setError('Crie ou selecione uma categoria para este lançamento.');
       return;
     }
 
@@ -407,21 +419,79 @@ export function TransactionModal({
             </div>
 
             <div>
-              <label htmlFor="tx-cat" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Categoria
-              </label>
-              <select
-                id="tx-cat"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-              >
-                {availableCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="tx-cat" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Categoria
+                </label>
+                {onAddCategory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickCatOpen((v) => !v);
+                      setQuickCatName('');
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    Nova
+                  </button>
+                )}
+              </div>
+
+              {quickCatOpen && onAddCategory ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={quickCatName}
+                    onChange={(e) => setQuickCatName(e.target.value)}
+                    placeholder={mode === 'income' ? 'Ex.: Dividendos' : 'Ex.: Mercado'}
+                    aria-label="Nome da nova categoria"
+                    className="min-w-0 flex-1 rounded-lg border border-emerald-400 dark:border-emerald-500/60 bg-white dark:bg-slate-900 px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const trimmed = quickCatName.trim();
+                      if (!trimmed) return;
+                      const kind = mode === 'income' ? 'income' : 'expense';
+                      const created = await onAddCategory({
+                        name: trimmed,
+                        color: kind === 'income' ? '#10B981' : '#F59E0B',
+                        budget: 0,
+                        kind,
+                      });
+                      if (created && typeof created === 'object' && 'id' in created) {
+                        setCategoryId(created.id);
+                      }
+                      setQuickCatName('');
+                      setQuickCatOpen(false);
+                      setError('');
+                    }}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                  >
+                    Criar
+                  </button>
+                </div>
+              ) : (
+                <select
+                  id="tx-cat"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  {availableCategories.length === 0 ? (
+                    <option value="">
+                      Nenhuma categoria de {mode === 'income' ? 'receita' : 'despesa'}
+                    </option>
+                  ) : (
+                    availableCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              )}
             </div>
 
             {mode === 'card_purchase' ? (

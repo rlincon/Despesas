@@ -427,6 +427,16 @@ export function OverviewView({
               emptyMessage={`Nenhum lançamento em ${formatMonthLong(monthKey)}.`}
             />
           </div>
+
+          <div className="mt-4 border-t border-slate-100 dark:border-slate-800/80 pt-3 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => onNavigate('categories')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+            >
+              Gerenciar categorias
+            </button>
+          </div>
         </section>
       </div>
 

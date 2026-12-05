@@ -15,6 +15,7 @@ import {
   Plus,
   ReceiptText,
   Sun,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] =
   { id: 'expenses', label: 'Despesas e Conciliação', icon: ReceiptText },
   { id: 'cards', label: 'Cartões de Crédito', icon: CreditCardIcon },
   { id: 'accounts', label: 'Contas Correntes', icon: Landmark },
+  { id: 'categories', label: 'Categorias', icon: Tags },
   { id: 'reports', label: 'Relatórios', icon: BarChart3 },
 ];
 

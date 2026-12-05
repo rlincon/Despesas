@@ -2,7 +2,7 @@ export type TransactionKind = 'expense' | 'income' | 'transfer' | 'invoice_payme
 
 export type RecurrenceMode = 'single' | 'installment' | 'fixed';
 
-export type NavTab = 'overview' | 'expenses' | 'cards' | 'accounts' | 'reports';
+export type NavTab = 'overview' | 'expenses' | 'cards' | 'accounts' | 'categories' | 'reports';
 
 export interface Category {
   id: string;
