@@ -1,15 +1,25 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import type { AppState, CardInvoiceSummary } from '../types/finance';
 import { getAccountBalances, getCardMetrics } from '../utils/finance';
-import { formatBRL, formatFullDate, formatMonthLong } from '../utils/format';
+import {
+  formatBRL,
+  formatFullDate,
+  formatMonthLong,
+  getMonthKeyFromDate,
+} from '../utils/format';
 
 interface PayInvoiceModalProps {
   invoice: CardInvoiceSummary | null;
   state: AppState;
   referenceDate: string;
   onClose: () => void;
-  onConfirmPay: (cardId: string, invoiceMonth: string, accountId: string, paidAt: string) => void;
+  onConfirmPay: (
+    cardId: string,
+    invoiceMonth: string,
+    accountId: string,
+    paidAt: string,
+  ) => Promise<void> | void;
 }
 
 export function PayInvoiceModal({
@@ -21,20 +31,32 @@ export function PayInvoiceModal({
 }: PayInvoiceModalProps) {
   const [accountId, setAccountId] = useState('');
   const [paidAt, setPaidAt] = useState(referenceDate);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!invoice) return;
-    setAccountId(invoice.defaultAccountId || state.accounts[0]?.id || '');
+    const defaultExists = state.accounts.some((a) => a.id === invoice.defaultAccountId);
+    setAccountId(defaultExists ? invoice.defaultAccountId : state.accounts[0]?.id || '');
     setPaidAt(referenceDate);
+    setSubmitting(false);
+    setErrorMsg(null);
   }, [invoice, state.accounts, referenceDate]);
 
   if (!invoice) return null;
 
-  const selectedAccount = state.accounts.find((a) => a.id === accountId);
+  const effectiveAccountId = state.accounts.some((a) => a.id === accountId)
+    ? accountId
+    : state.accounts[0]?.id || '';
+
+  const selectedAccount = state.accounts.find((a) => a.id === effectiveAccountId);
   const card = state.cards.find((c) => c.id === invoice.cardId);
 
+  const safePaidAt = /^\d{4}-\d{2}-\d{2}$/.test(paidAt) ? paidAt : referenceDate;
+  const paymentMonthKey = getMonthKeyFromDate(safePaidAt);
+
   const accountBalance = selectedAccount
-    ? getAccountBalances(selectedAccount, state, invoice.invoiceMonth, referenceDate)
+    ? getAccountBalances(selectedAccount, state, paymentMonthKey, referenceDate)
     : null;
   const cardMetrics = card
     ? getCardMetrics(card, state.cardPurchases, state.paidInvoices)
@@ -43,11 +65,44 @@ export function PayInvoiceModal({
   const balanceAfterPay = accountBalance ? accountBalance.realizedBalance - invoice.total : 0;
   const limitAfterPay = cardMetrics ? cardMetrics.availableLimit + invoice.total : 0;
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!invoice || !accountId) return;
-    onConfirmPay(invoice.cardId, invoice.invoiceMonth, accountId, paidAt);
-    onClose();
+    if (!invoice || submitting) return;
+    if (!effectiveAccountId) {
+      setErrorMsg('Cadastre ao menos uma conta corrente antes de pagar a fatura.');
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await onConfirmPay(invoice.cardId, invoice.invoiceMonth, effectiveAccountId, safePaidAt);
+      onClose();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      let friendly =
+        'Não foi possível concluir o pagamento da fatura. Verifique sua conexão e tente novamente.';
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw) as { error?: string; path?: string };
+          const stepLabel = parsed.path?.includes('paidInvoices')
+            ? 'na baixa da fatura'
+            : 'no débito da conta corrente';
+          if (parsed.error && /permission/i.test(parsed.error)) {
+            friendly = `Permissão recusada ${stepLabel}. Recarregue o aplicativo e tente novamente.`;
+          } else if (parsed.error) {
+            friendly = `Falha ${stepLabel}: ${parsed.error}`;
+          }
+        } catch {
+          // keep default
+        }
+      } else if (raw) {
+        friendly = raw;
+      }
+      setErrorMsg(friendly);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -57,7 +112,7 @@ export function PayInvoiceModal({
       aria-modal="true"
       aria-labelledby="pay-invoice-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !submitting) onClose();
       }}
     >
       <div className="flex flex-col w-full sm:max-w-md max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-2xl overflow-hidden">
@@ -67,9 +122,10 @@ export function PayInvoiceModal({
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Fechar pagamento de fatura"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40"
           >
             <X className="h-5 w-5 sm:h-4 sm:w-4" />
           </button>
@@ -77,91 +133,128 @@ export function PayInvoiceModal({
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 px-4 sm:px-6 py-4 sm:py-5">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-4 py-3.5">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {invoice.cardName} · {formatMonthLong(invoice.invoiceMonth)}
-            </p>
-            <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-              {formatBRL(invoice.total)}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Vencimento em {formatFullDate(invoice.dueDate)} · {invoice.items.length}{' '}
-              {invoice.items.length === 1 ? 'lançamento' : 'lançamentos'}
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="pay-inv-account" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Debitar da Conta Corrente
-            </label>
-            <select
-              id="pay-inv-account"
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-            >
-              {state.accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.institution})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="pay-inv-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Data do pagamento
-            </label>
-            <input
-              id="pay-inv-date"
-              type="date"
-              value={paidAt}
-              onChange={(e) => setPaidAt(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-            />
-          </div>
-
-          {accountBalance && cardMetrics && (
-            <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Saldo atual da conta após pagamento</span>
-                <span
-                  className={`font-mono font-semibold tabular-nums ${
-                    balanceAfterPay < 0
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-900 dark:text-slate-100'
-                  }`}
-                >
-                  {formatBRL(balanceAfterPay)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Limite disponível no cartão após baixa</span>
-                <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {formatBRL(limitAfterPay)}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                O pagamento concilia automaticamente a saída na conta corrente e libera o limite do cartão sem duplicar despesas.
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-4 py-3.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {invoice.cardName} · {formatMonthLong(invoice.invoiceMonth)}
+              </p>
+              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+                {formatBRL(invoice.total)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Vencimento em {formatFullDate(invoice.dueDate)} · {invoice.items.length}{' '}
+                {invoice.items.length === 1 ? 'lançamento' : 'lançamentos'}
+                {invoice.paidAmount > 0
+                  ? ` · ${formatBRL(invoice.paidAmount)} já adiantados`
+                  : ''}
               </p>
             </div>
-          )}
 
+            <div>
+              <label
+                htmlFor="pay-inv-account"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Debitar da Conta Corrente
+              </label>
+              {state.accounts.length === 0 ? (
+                <p className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                  Nenhuma conta corrente cadastrada. Cadastre uma conta na aba Contas Correntes para pagar esta fatura.
+                </p>
+              ) : (
+                <select
+                  id="pay-inv-account"
+                  value={effectiveAccountId}
+                  onChange={(e) => setAccountId(e.target.value)}
+                  disabled={submitting}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  {state.accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.institution})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="pay-inv-date"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Data do pagamento
+              </label>
+              <input
+                id="pay-inv-date"
+                type="date"
+                required
+                value={paidAt}
+                disabled={submitting}
+                onChange={(e) => setPaidAt(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            {accountBalance && cardMetrics && (
+              <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3 text-xs">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                  <span>Saldo atual da conta após pagamento</span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      balanceAfterPay < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {formatBRL(balanceAfterPay)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                  <span>Limite disponível no cartão após baixa</span>
+                  <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {formatBRL(limitAfterPay)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+                  {paymentMonthKey !== invoice.invoiceMonth
+                    ? `O débito será registrado em ${formatFullDate(safePaidAt)} (${formatMonthLong(paymentMonthKey)}), reduzindo o saldo da conta hoje e dando baixa na fatura de ${formatMonthLong(invoice.invoiceMonth)}.`
+                    : 'O pagamento debita o valor na conta corrente na data informada e libera o limite do cartão sem duplicar despesas.'}
+                </p>
+              </div>
+            )}
+
+            {errorMsg && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {errorMsg}
+              </p>
+            )}
           </div>
 
           <div className="shrink-0 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 sm:px-6 py-3 sm:py-4 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="flex-1 sm:flex-initial rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="flex-1 sm:flex-initial rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="flex-1 sm:flex-initial rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+              disabled={submitting || !effectiveAccountId}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
             >
-              Confirmar Pagamento
+              {submitting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Confirmando...
+                </>
+              ) : (
+                'Confirmar Pagamento'
+              )}
             </button>
           </div>
         </form>

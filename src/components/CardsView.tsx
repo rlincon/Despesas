@@ -48,6 +48,7 @@ export function CardsView({
   const [editingCard, setEditingCard] = useState<CreditCard | null>(null);
   const [confirmDeleteCard, setConfirmDeleteCard] = useState<CreditCard | null>(null);
   const [confirmDeletePurchase, setConfirmDeletePurchase] = useState<CardPurchase | null>(null);
+  const [confirmReopenInvoice, setConfirmReopenInvoice] = useState<CardInvoiceSummary | null>(null);
 
   // Add / Edit card form state
   const [cardName, setCardName] = useState('');
@@ -91,7 +92,8 @@ export function CardsView({
     setCardLimit(String(card.limit).replace('.', ','));
     setCardClosingDay(String(card.closingDay));
     setCardDueDay(String(card.dueDay));
-    setCardAccountId(card.defaultAccountId || state.accounts[0]?.id || '');
+    const defaultExists = state.accounts.some((a) => a.id === card.defaultAccountId);
+    setCardAccountId(defaultExists ? card.defaultAccountId : state.accounts[0]?.id || '');
     setShowCardModal(true);
   }
 
@@ -101,13 +103,17 @@ export function CardsView({
     const parsedLimit = Number(cleaned);
     if (!cardName.trim() || !Number.isFinite(parsedLimit) || parsedLimit < 0) return;
 
+    const resolvedAccId = state.accounts.some((a) => a.id === cardAccountId)
+      ? cardAccountId
+      : state.accounts[0]?.id || '';
+
     const payload = {
       name: cardName.trim(),
       brand: cardBrand.trim() || 'Mastercard',
       limit: parsedLimit,
       closingDay: Math.max(1, Math.min(28, parseInt(cardClosingDay, 10) || 25)),
       dueDay: Math.max(1, Math.min(28, parseInt(cardDueDay, 10) || 5)),
-      defaultAccountId: cardAccountId || state.accounts[0]?.id || '',
+      defaultAccountId: resolvedAccId,
       color: editingCard?.color ?? '#10B981',
     };
 
@@ -346,13 +352,16 @@ export function CardsView({
                   </strong>
                 </p>
 
-                {activeInvoice.paidRecord && (
+                {activeInvoice.paidRecord && activeInvoice.paidAmount > 0 && (
                   <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
-                      Paga em {formatFullDate(activeInvoice.paidRecord.paidAt)} via{' '}
-                      {state.accounts.find((a) => a.id === activeInvoice.paidRecord?.accountId)
-                        ?.name ?? 'Conta corrente'}
+                      {activeInvoice.status === 'paid'
+                        ? `Quitada (${formatBRL(activeInvoice.paidAmount)}) em ${formatFullDate(activeInvoice.paidRecord.paidAt)} via ${
+                            state.accounts.find((a) => a.id === activeInvoice.paidRecord?.accountId)
+                              ?.name ?? 'Conta corrente'
+                          }`
+                        : `Adiantado ${formatBRL(activeInvoice.paidAmount)} de ${formatBRL(activeInvoice.itemsTotal)} em compras · falta pagar ${formatBRL(activeInvoice.total)}`}
                     </span>
                   </p>
                 )}
@@ -363,24 +372,27 @@ export function CardsView({
                   Esta fatura entra automaticamente nas Despesas Mensais para conciliação bancária sem duplicar seus gastos.
                 </p>
 
-                {activeInvoice.status === 'paid' ? (
-                  <button
-                    type="button"
-                    onClick={() => onReopenInvoice(activeCard.id, monthKey)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Estornar Pagamento
-                  </button>
-                ) : activeInvoice.total > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenPayInvoice(activeInvoice)}
-                    className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
-                  >
-                    Pagar Fatura
-                  </button>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeInvoice.paidAmount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReopenInvoice(activeInvoice)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Estornar Pagamento
+                    </button>
+                  )}
+                  {activeInvoice.total > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPayInvoice(activeInvoice)}
+                      className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                    >
+                      {activeInvoice.paidAmount > 0 ? 'Pagar Restante' : 'Pagar Fatura'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </section>
@@ -791,6 +803,57 @@ export function CardsView({
                 className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400"
               >
                 Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Reopen / Reverse Paid Invoice Confirmation */}
+      {confirmReopenInvoice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reopen-invoice-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmReopenInvoice(null);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3
+              id="reopen-invoice-title"
+              className="text-base font-semibold text-slate-900 dark:text-white"
+            >
+              Estornar pagamento da fatura?
+            </h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              A fatura de{' '}
+              <strong className="text-slate-900 dark:text-slate-200">
+                {confirmReopenInvoice.cardName} ({formatMonthLong(confirmReopenInvoice.invoiceMonth)})
+              </strong>{' '}
+              no valor de{' '}
+              <strong className="font-mono text-slate-900 dark:text-slate-200">
+                {formatBRL(confirmReopenInvoice.paidAmount || confirmReopenInvoice.itemsTotal)}
+              </strong>{' '}
+              voltará a ficar em aberto e o débito será removido da conta corrente.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReopenInvoice(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Manter paga
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onReopenInvoice(confirmReopenInvoice.cardId, confirmReopenInvoice.invoiceMonth);
+                  setConfirmReopenInvoice(null);
+                }}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Sim, estornar
               </button>
             </div>
           </div>

@@ -170,15 +170,16 @@ export function getCardInvoiceSummary(
     .filter((p) => p.cardId === card.id && p.invoiceMonth === invoiceMonth)
     .sort((a, b) => a.purchaseDate.localeCompare(b.purchaseDate));
 
-  const total = roundCents(items.reduce((acc, item) => acc + item.amount, 0));
-  const paidRecord = paidInvoices.find(
+  const itemsTotal = roundCents(items.reduce((acc, item) => acc + item.amount, 0));
+  const matchingPaid = paidInvoices.filter(
     (inv) => inv.cardId === card.id && inv.invoiceMonth === invoiceMonth,
   );
+  const paidAmount = roundCents(matchingPaid.reduce((acc, inv) => acc + inv.amount, 0));
+  const paidRecord = matchingPaid[matchingPaid.length - 1];
+  const remainingTotal = Math.max(0, roundCents(itemsTotal - paidAmount));
 
   let status: InvoiceStatus = 'empty';
-  if (paidRecord) {
-    status = 'paid';
-  } else if (total > 0) {
+  if (remainingTotal > 0) {
     if (referenceDate > dueDate) {
       status = 'overdue';
     } else if (referenceDate >= closingDate) {
@@ -186,6 +187,8 @@ export function getCardInvoiceSummary(
     } else {
       status = 'open';
     }
+  } else if (paidAmount > 0) {
+    status = 'paid';
   }
 
   return {
@@ -194,7 +197,9 @@ export function getCardInvoiceSummary(
     invoiceMonth,
     closingDate,
     dueDate,
-    total,
+    total: remainingTotal,
+    itemsTotal,
+    paidAmount,
     items,
     status,
     paidRecord,
@@ -207,18 +212,33 @@ export function getCardMetrics(
   cardPurchases: CardPurchase[],
   paidInvoices: PaidInvoice[],
 ): CardMetrics {
-  const paidMonthSet = new Set(
-    paidInvoices.filter((p) => p.cardId === card.id).map((p) => p.invoiceMonth),
-  );
+  const purchasesByMonth = new Map<string, number>();
+  for (const p of cardPurchases) {
+    if (p.cardId !== card.id) continue;
+    purchasesByMonth.set(
+      p.invoiceMonth,
+      roundCents((purchasesByMonth.get(p.invoiceMonth) ?? 0) + p.amount),
+    );
+  }
 
-  const usedLimit = roundCents(
-    cardPurchases
-      .filter((p) => p.cardId === card.id && !paidMonthSet.has(p.invoiceMonth))
-      .reduce((acc, p) => acc + p.amount, 0),
-  );
+  const paidByMonth = new Map<string, number>();
+  for (const inv of paidInvoices) {
+    if (inv.cardId !== card.id) continue;
+    paidByMonth.set(
+      inv.invoiceMonth,
+      roundCents((paidByMonth.get(inv.invoiceMonth) ?? 0) + inv.amount),
+    );
+  }
+
+  let usedLimit = 0;
+  for (const [month, monthPurchases] of purchasesByMonth.entries()) {
+    const monthPaid = paidByMonth.get(month) ?? 0;
+    usedLimit = roundCents(usedLimit + Math.max(0, roundCents(monthPurchases - monthPaid)));
+  }
 
   const availableLimit = roundCents(card.limit - usedLimit);
-  const utilizationPercent = card.limit > 0 ? Math.min(100, Math.round((usedLimit / card.limit) * 1000) / 10) : 0;
+  const utilizationPercent =
+    card.limit > 0 ? Math.min(100, Math.round((usedLimit / card.limit) * 1000) / 10) : 0;
 
   return {
     cardId: card.id,
@@ -871,11 +891,26 @@ export function getFutureCommitments(
       else if (tx.recurrenceMode === 'fixed') fixedBills += tx.amount;
     }
 
+    const cardInstallmentsByCard = new Map<string, number>();
     for (const purchase of state.cardPurchases) {
       if (purchase.invoiceMonth !== mk) continue;
       if (purchase.recurrenceMode === 'installment' || purchase.recurrenceMode === 'fixed') {
-        cardInstallments += purchase.amount;
+        cardInstallmentsByCard.set(
+          purchase.cardId,
+          roundCents((cardInstallmentsByCard.get(purchase.cardId) ?? 0) + purchase.amount),
+        );
       }
+    }
+
+    const paidByCard = new Map<string, number>();
+    for (const inv of state.paidInvoices) {
+      if (inv.invoiceMonth !== mk) continue;
+      paidByCard.set(inv.cardId, roundCents((paidByCard.get(inv.cardId) ?? 0) + inv.amount));
+    }
+
+    for (const [cardId, gross] of cardInstallmentsByCard.entries()) {
+      const paid = paidByCard.get(cardId) ?? 0;
+      cardInstallments = roundCents(cardInstallments + Math.max(0, roundCents(gross - paid)));
     }
 
     result.push({

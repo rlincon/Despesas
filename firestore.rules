@@ -309,7 +309,7 @@ service cloud.firestore {
           && isValidCard(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && parentUserExists(userId);
+          && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if isVerifiedOwner(userId)
           && isValidId(cardId)
           && isValidCard(incoming(), userId)
@@ -319,7 +319,7 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'brand', 'limit', 'closingDay', 'dueDay', 'defaultAccountId', 'color', 'updatedAt'])
           )
-          && parentUserExists(userId);
+          && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isVerifiedOwner(userId) && isValidId(cardId) && existing().ownerId == request.auth.uid;
       }
 
@@ -331,9 +331,9 @@ service cloud.firestore {
           && isValidTransaction(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && parentUserExists(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
-          && (!('destinationAccountId' in incoming()) || existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().destinationAccountId)));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && (!('destinationAccountId' in incoming()) || exists(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().destinationAccountId)));
         allow update: if isVerifiedOwner(userId)
           && isValidId(transactionId)
           && isValidTransaction(incoming(), userId)
@@ -346,8 +346,8 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'date', 'categoryId', 'accountId', 'paid', 'paidAt', 'notes', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'date', 'categoryId', 'accountId', 'paid', 'notes', 'updatedAt'])
           )
-          && parentUserExists(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId));
         allow delete: if isVerifiedOwner(userId) && isValidId(transactionId) && existing().ownerId == request.auth.uid;
       }
 
@@ -359,8 +359,8 @@ service cloud.firestore {
           && isValidCardPurchase(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && parentUserExists(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
         allow update: if isVerifiedOwner(userId)
           && isValidId(purchaseId)
           && isValidCardPurchase(incoming(), userId)
@@ -370,8 +370,8 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amount', 'totalPurchaseAmount', 'purchaseDate', 'invoiceMonth', 'categoryId', 'notes', 'updatedAt'])
           )
-          && parentUserExists(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId));
         allow delete: if isVerifiedOwner(userId) && isValidId(purchaseId) && existing().ownerId == request.auth.uid;
       }
 
@@ -383,10 +383,10 @@ service cloud.firestore {
           && isValidPaidInvoice(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && parentUserExists(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId))
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$(incoming().transactionId));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/cards/$(incoming().cardId))
+          && exists(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && exists(/databases/$(database)/documents/users/$(userId)/transactions/$(incoming().transactionId));
         allow update: if false;
         allow delete: if isVerifiedOwner(userId) && isValidId(paidInvoiceId) && existing().ownerId == request.auth.uid;
       }

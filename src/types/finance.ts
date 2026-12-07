@@ -102,7 +102,9 @@ export interface CardInvoiceSummary {
   invoiceMonth: string;
   closingDate: string;
   dueDate: string;
-  total: number;
+  total: number; // remaining unpaid amount due on this invoice (0 when fully paid)
+  itemsTotal: number; // gross sum of card purchases in this billing cycle
+  paidAmount: number; // total amount already settled for this billing cycle
   items: CardPurchase[];
   status: InvoiceStatus;
   paidRecord?: PaidInvoice;

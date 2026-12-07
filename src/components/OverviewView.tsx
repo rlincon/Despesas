@@ -650,9 +650,16 @@ export function OverviewView({
                         Disp. {money(metrics.availableLimit)}
                       </span>
                     </div>
-                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
-                      {money(invoice.total)}
-                    </span>
+                    <div className="text-right shrink-0">
+                      <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white block">
+                        {money(invoice.total)}
+                      </span>
+                      {invoice.status === 'paid' && (
+                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Paga
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

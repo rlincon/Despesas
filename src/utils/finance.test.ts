@@ -268,3 +268,100 @@ test('cash flow, daily balance, category breakdown (competencia vs caixa), and f
   const commitments = getFutureCommitments(state, '2026-12', 2);
   assert.equal(commitments[0].fixedBills, 1800);
 });
+
+test('advance-paid future invoices show R$ 0,00 remaining and new 10x purchases immediately reduce available limit', () => {
+  const state = makeBaseState();
+  // Initial 3x R$ 300 purchase across 2027-01, 2027-02, 2027-03 (R$ 100/month)
+  const initialPurchases = createCardPurchaseSeries({
+    idPrefix: 'cp-init',
+    card: nubankCard,
+    description: 'Compra Anterior',
+    amount: 300,
+    purchaseDate: '2026-12-01', // >= closingDay 28? No, day 1 < 28, closing 28 due 5 -> 2027-01
+    categoryId: 'cat-alimentacao',
+    recurrenceMode: 'installment',
+    installments: 3,
+    amountIsTotal: true,
+  });
+  state.cardPurchases.push(...initialPurchases);
+
+  assert.equal(initialPurchases[0].invoiceMonth, '2027-01');
+  assert.equal(initialPurchases[2].invoiceMonth, '2027-03');
+  assert.equal(getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices).usedLimit, 300);
+
+  // Pay 2027-01, 2027-02, and 2027-03 in advance
+  for (const mk of ['2027-01', '2027-02', '2027-03']) {
+    state.paidInvoices.push({
+      id: `pi-${mk}`,
+      cardId: nubankCard.id,
+      invoiceMonth: mk,
+      amount: 100,
+      paidAt: '2026-12-07',
+      accountId: 'acc-itau',
+      transactionId: `tx-${mk}`,
+    });
+  }
+
+  // All 3 months should now show R$ 0,00 remaining and status 'paid', with full limit restored
+  const metricsPaid = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsPaid.usedLimit, 0);
+  assert.equal(metricsPaid.availableLimit, 5000);
+
+  const janPaid = getCardInvoiceSummary(nubankCard, '2027-01', state.cardPurchases, state.paidInvoices, '2026-12-07');
+  assert.equal(janPaid.total, 0);
+  assert.equal(janPaid.itemsTotal, 100);
+  assert.equal(janPaid.paidAmount, 100);
+  assert.equal(janPaid.status, 'paid');
+
+  const commitmentsPaid = getFutureCommitments(state, '2027-01', 3);
+  assert.equal(commitmentsPaid[0].cardInstallments, 0);
+  assert.equal(commitmentsPaid[1].cardInstallments, 0);
+  assert.equal(commitmentsPaid[2].cardInstallments, 0);
+
+  // Now launch a new R$ 590,00 purchase split into 10x (R$ 59,00/month starting 2027-01)
+  const newPurchase = createCardPurchaseSeries({
+    idPrefix: 'cp-590',
+    card: nubankCard,
+    description: 'Nova Compra 10x',
+    amount: 590,
+    purchaseDate: '2026-12-07',
+    categoryId: 'cat-educacao',
+    recurrenceMode: 'installment',
+    installments: 10,
+    amountIsTotal: true,
+  });
+  state.cardPurchases.push(...newPurchase);
+
+  // Available limit MUST drop immediately by R$ 590,00 even though 2027-01..03 were paid in advance
+  const metricsAfter590 = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsAfter590.usedLimit, 590);
+  assert.equal(metricsAfter590.availableLimit, 4410);
+
+  // 2027-01 invoice should show only the R$ 59,00 unpaid balance (not R$ 159 and not R$ 0)
+  const janAfter590 = getCardInvoiceSummary(nubankCard, '2027-01', state.cardPurchases, state.paidInvoices, '2026-12-07');
+  assert.equal(janAfter590.total, 59);
+  assert.equal(janAfter590.itemsTotal, 159);
+  assert.equal(janAfter590.paidAmount, 100);
+  assert.equal(janAfter590.status, 'open');
+
+  // Paying the remaining R$ 59,00 settles 2027-01 back to R$ 0,00 and restores R$ 59,00 limit
+  state.paidInvoices.push({
+    id: 'pi-2027-01-rem',
+    cardId: nubankCard.id,
+    invoiceMonth: '2027-01',
+    amount: 59,
+    paidAt: '2026-12-07',
+    accountId: 'acc-itau',
+    transactionId: 'tx-2027-01-rem',
+  });
+
+  const janResettled = getCardInvoiceSummary(nubankCard, '2027-01', state.cardPurchases, state.paidInvoices, '2026-12-07');
+  assert.equal(janResettled.total, 0);
+  assert.equal(janResettled.paidAmount, 159);
+  assert.equal(janResettled.status, 'paid');
+
+  const metricsResettled = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsResettled.usedLimit, 531);
+  assert.equal(metricsResettled.availableLimit, 4469);
+});
+

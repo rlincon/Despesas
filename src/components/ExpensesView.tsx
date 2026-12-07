@@ -73,6 +73,7 @@ export function ExpensesView({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [accountFilter, setAccountFilter] = useState('all');
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<MonthLedgerRow | null>(null);
+  const [confirmReopenRow, setConfirmReopenRow] = useState<MonthLedgerRow | null>(null);
 
   const normalizedRange = useMemo(() => {
     const start = /^\d{4}-\d{2}$/.test(rangeStartMonth) ? rangeStartMonth : monthKey;
@@ -350,7 +351,7 @@ export function ExpensesView({
           ) : isInvoice && row.cardId && row.invoiceMonth ? (
             <button
               type="button"
-              onClick={() => onReopenInvoice(row.cardId!, row.invoiceMonth!)}
+              onClick={() => setConfirmReopenRow(row)}
               className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300"
             >
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -451,7 +452,10 @@ export function ExpensesView({
             ) : row.recurrenceMode === 'installment' ? (
               <span>Parcelado</span>
             ) : isInvoice ? (
-              <span>Pagamento de fatura conciliado</span>
+              <span>
+                Pagamento de fatura conciliado
+                {row.invoiceMonth ? ` · Ref. ${formatMonthShort(row.invoiceMonth)}` : ''}
+              </span>
             ) : (
               <span>Lançamento único</span>
             )}
@@ -516,7 +520,7 @@ export function ExpensesView({
             ) : isInvoice && row.cardId && row.invoiceMonth ? (
               <button
                 type="button"
-                onClick={() => onReopenInvoice(row.cardId!, row.invoiceMonth!)}
+                onClick={() => setConfirmReopenRow(row)}
                 aria-label={`Estornar pagamento de ${row.description}`}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
@@ -1057,6 +1061,57 @@ export function ExpensesView({
                 className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
               >
                 Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Confirm reverse paid card invoice */}
+      {confirmReopenRow && confirmReopenRow.cardId && confirmReopenRow.invoiceMonth && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reopen-ledger-invoice-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmReopenRow(null);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 shadow-2xl">
+            <h3
+              id="reopen-ledger-invoice-title"
+              className="text-base font-semibold text-slate-900 dark:text-white"
+            >
+              Estornar pagamento da fatura?
+            </h3>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              O pagamento de{' '}
+              <strong className="text-slate-900 dark:text-slate-200">
+                {confirmReopenRow.description} ({formatMonthLong(confirmReopenRow.invoiceMonth)})
+              </strong>{' '}
+              no valor de{' '}
+              <strong className="font-mono text-slate-900 dark:text-slate-200">
+                {formatBRL(confirmReopenRow.amount)}
+              </strong>{' '}
+              será estornado e a fatura voltará a ficar em aberto.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReopenRow(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Manter paga
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onReopenInvoice(confirmReopenRow.cardId!, confirmReopenRow.invoiceMonth!);
+                  setConfirmReopenRow(null);
+                }}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Sim, estornar
               </button>
             </div>
           </div>

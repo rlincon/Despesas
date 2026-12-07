@@ -8,7 +8,7 @@
 5. **Relational & Atomic Integrity**:
    - `transactions` referencing `accountId` require that account to exist in `/users/{userId}/accounts/{accountId}` on create.
    - `cardPurchases` referencing `cardId` require that card to exist in `/users/{userId}/cards/{cardId}` on create.
-   - `paidInvoices` require the corresponding `invoice_payment` transaction document to exist after the batch via `existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$(incoming().transactionId))`.
+   - `paidInvoices` require the corresponding `invoice_payment` transaction document to exist via `exists(/databases/$(database)/documents/users/$(userId)/transactions/$(incoming().transactionId))`.
 6. **Secure List Queries**: Every `allow list` verifies `isOwner(userId) && resource.data.ownerId == request.auth.uid` without `get()` or `exists()` lookups.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)

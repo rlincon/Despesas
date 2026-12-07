@@ -640,31 +640,37 @@ export function useFinanceStore() {
       const uid = user.uid;
       const path = `users/${uid}/transactions`;
       try {
-        const batch = writeBatch(db);
-        for (const entry of entries) {
-          const docData = stripUndefined({
-            ownerId: uid,
-            kind: entry.kind,
-            description: entry.description,
-            amount: entry.amount,
-            date: entry.date,
-            categoryId: entry.categoryId,
-            accountId: entry.accountId,
-            destinationAccountId: entry.destinationAccountId,
-            paid: entry.paid,
-            paidAt: entry.paidAt,
-            recurrenceMode: entry.recurrenceMode,
-            seriesId: entry.seriesId,
-            installmentNumber: entry.installmentNumber,
-            installmentTotal: entry.installmentTotal,
-            notes: entry.notes,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          batch.set(doc(db, path, entry.id), docData);
+        // Chunk writes into batches of 8 to stay safely within Firestore's 20 rule-lookup limit per batch
+        for (let i = 0; i < entries.length; i += 8) {
+          const chunk = entries.slice(i, i + 8);
+          const batch = writeBatch(db);
+          for (const entry of chunk) {
+            const docData = stripUndefined({
+              ownerId: uid,
+              kind: entry.kind,
+              description: entry.description,
+              amount: entry.amount,
+              date: entry.date,
+              categoryId: entry.categoryId,
+              accountId: entry.accountId,
+              destinationAccountId: entry.destinationAccountId,
+              paid: entry.paid,
+              paidAt: entry.paidAt,
+              recurrenceMode: entry.recurrenceMode,
+              seriesId: entry.seriesId,
+              installmentNumber: entry.installmentNumber,
+              installmentTotal: entry.installmentTotal,
+              notes: entry.notes,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, path, entry.id), docData);
+          }
+          await batch.commit();
         }
-        await batch.commit();
+        setSyncError(null);
       } catch (error) {
+        setSyncError('Não foi possível salvar o lançamento no servidor. Tente novamente.');
         handleFirestoreError(error, OperationType.CREATE, path);
       }
       return entries;
@@ -702,9 +708,9 @@ export function useFinanceStore() {
       const uid = user.uid;
       const path = `users/${uid}/transactions`;
       try {
-        // Chunk writes into batches of 100 for safe Firestore commits
-        for (let i = 0; i < sanitized.length; i += 100) {
-          const chunk = sanitized.slice(i, i + 100);
+        // Chunk writes into batches of 8 to stay safely within Firestore's 20 rule-lookup limit per batch
+        for (let i = 0; i < sanitized.length; i += 8) {
+          const chunk = sanitized.slice(i, i + 8);
           const batch = writeBatch(db);
           for (const entry of chunk) {
             const docData = stripUndefined({
@@ -900,29 +906,35 @@ export function useFinanceStore() {
       const uid = user.uid;
       const path = `users/${uid}/cardPurchases`;
       try {
-        const batch = writeBatch(db);
-        for (const entry of entries) {
-          const docData = stripUndefined({
-            ownerId: uid,
-            cardId: entry.cardId,
-            description: entry.description,
-            amount: entry.amount,
-            totalPurchaseAmount: entry.totalPurchaseAmount,
-            purchaseDate: entry.purchaseDate,
-            invoiceMonth: entry.invoiceMonth,
-            categoryId: entry.categoryId,
-            recurrenceMode: entry.recurrenceMode,
-            seriesId: entry.seriesId,
-            installmentNumber: entry.installmentNumber,
-            installmentTotal: entry.installmentTotal,
-            notes: entry.notes,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          batch.set(doc(db, path, entry.id), docData);
+        // Chunk writes into batches of 8 so 10x/12x/24x installments never hit Firestore's 20 rule-lookup batch limit
+        for (let i = 0; i < entries.length; i += 8) {
+          const chunk = entries.slice(i, i + 8);
+          const batch = writeBatch(db);
+          for (const entry of chunk) {
+            const docData = stripUndefined({
+              ownerId: uid,
+              cardId: entry.cardId,
+              description: entry.description,
+              amount: entry.amount,
+              totalPurchaseAmount: entry.totalPurchaseAmount,
+              purchaseDate: entry.purchaseDate,
+              invoiceMonth: entry.invoiceMonth,
+              categoryId: entry.categoryId,
+              recurrenceMode: entry.recurrenceMode,
+              seriesId: entry.seriesId,
+              installmentNumber: entry.installmentNumber,
+              installmentTotal: entry.installmentTotal,
+              notes: entry.notes,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, path, entry.id), docData);
+          }
+          await batch.commit();
         }
-        await batch.commit();
+        setSyncError(null);
       } catch (error) {
+        setSyncError('Não foi possível salvar a compra no cartão. Tente novamente.');
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
@@ -1022,11 +1034,17 @@ export function useFinanceStore() {
   const payCardInvoice = useCallback(
     async (cardId: string, invoiceMonth: string, accountId: string, paidAt: string) => {
       const card = state.cards.find((c) => c.id === cardId);
-      if (!card) return;
-      const alreadyPaid = state.paidInvoices.some(
-        (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
-      );
-      if (alreadyPaid) return;
+      if (!card) {
+        throw new Error('Cartão não encontrado.');
+      }
+
+      const resolvedAccount =
+        state.accounts.find((a) => a.id === accountId) ?? state.accounts[0];
+      if (!resolvedAccount) {
+        throw new Error('Cadastre ao menos uma conta corrente antes de pagar a fatura.');
+      }
+      const resolvedAccountId = resolvedAccount.id;
+      const safePaidAt = /^\d{4}-\d{2}-\d{2}$/.test(paidAt) ? paidAt : referenceDate;
 
       const summary = getCardInvoiceSummary(
         card,
@@ -1035,7 +1053,10 @@ export function useFinanceStore() {
         state.paidInvoices,
         referenceDate,
       );
-      if (summary.total <= 0) return;
+      const amount = roundCents(summary.total);
+      if (amount <= 0) {
+        throw new Error('Esta fatura já está quitada (R$ 0,00 em aberto).');
+      }
 
       const stamp = Date.now();
       const txId = `tx_inv_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
@@ -1051,12 +1072,12 @@ export function useFinanceStore() {
               id: txId,
               kind: 'invoice_payment',
               description,
-              amount: summary.total,
-              date: summary.dueDate,
+              amount,
+              date: safePaidAt,
               categoryId: INVOICE_CATEGORY_ID,
-              accountId,
+              accountId: resolvedAccountId,
               paid: true,
-              paidAt,
+              paidAt: safePaidAt,
               recurrenceMode: 'single',
               linkedCardId: cardId,
               linkedInvoiceMonth: invoiceMonth,
@@ -1068,9 +1089,9 @@ export function useFinanceStore() {
               id: paidRecordId,
               cardId,
               invoiceMonth,
-              amount: summary.total,
-              paidAt,
-              accountId,
+              amount,
+              paidAt: safePaidAt,
+              accountId: resolvedAccountId,
               transactionId: txId,
             },
           ],
@@ -1079,67 +1100,110 @@ export function useFinanceStore() {
       }
 
       const uid = user.uid;
-      const path = `users/${uid}/paidInvoices/${paidRecordId}`;
+      const txPath = `users/${uid}/transactions/${txId}`;
+      const paidPath = `users/${uid}/paidInvoices/${paidRecordId}`;
+      const txRef = doc(db, 'users', uid, 'transactions', txId);
+      const paidRef = doc(db, 'users', uid, 'paidInvoices', paidRecordId);
+
+      // Step 1: Persist the checking-account debit transaction first so it exists in Firestore
+      // before paidInvoices validates exists(.../transactions/{txId}).
       try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'users', uid, 'transactions', txId), {
+        await setDoc(txRef, {
           ownerId: uid,
           kind: 'invoice_payment',
           description,
-          amount: summary.total,
-          date: summary.dueDate,
+          amount,
+          date: safePaidAt,
           categoryId: INVOICE_CATEGORY_ID,
-          accountId,
+          accountId: resolvedAccountId,
           paid: true,
-          paidAt,
+          paidAt: safePaidAt,
           recurrenceMode: 'single',
           linkedCardId: cardId,
           linkedInvoiceMonth: invoiceMonth,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        batch.set(doc(db, 'users', uid, 'paidInvoices', paidRecordId), {
-          ownerId: uid,
-          cardId,
-          invoiceMonth,
-          amount: summary.total,
-          paidAt,
-          accountId,
-          transactionId: txId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, path);
+        setSyncError(
+          'Não foi possível debitar o pagamento na conta corrente. Verifique sua conta selecionada e tente novamente.',
+        );
+        handleFirestoreError(error, OperationType.CREATE, txPath);
+      }
+
+      // Step 2: Persist the paidInvoice record referencing the already-committed transaction.
+      // Retry once after a short delay in case of transient server replication lag.
+      const paidPayload = {
+        ownerId: uid,
+        cardId,
+        invoiceMonth,
+        amount,
+        paidAt: safePaidAt,
+        accountId: resolvedAccountId,
+        transactionId: txId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        try {
+          await setDoc(paidRef, paidPayload);
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          await setDoc(paidRef, paidPayload);
+        }
+        setSyncError(null);
+      } catch (error) {
+        // Roll back Step 1 so we never leave an orphan debit without a paidInvoice record.
+        await deleteDoc(txRef).catch(() => {});
+        setSyncError(
+          'Não foi possível confirmar a baixa da fatura no servidor. Tente novamente.',
+        );
+        handleFirestoreError(error, OperationType.CREATE, paidPath);
       }
     },
-    [isCloudMode, user, state.cards, state.cardPurchases, state.paidInvoices, referenceDate],
+    [
+      isCloudMode,
+      user,
+      state.cards,
+      state.accounts,
+      state.cardPurchases,
+      state.paidInvoices,
+      referenceDate,
+    ],
   );
 
   const reopenCardInvoice = useCallback(
     async (cardId: string, invoiceMonth: string) => {
-      const record = state.paidInvoices.find(
+      const records = state.paidInvoices.filter(
         (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
       );
-      if (!record) return;
+      if (records.length === 0) return;
+
+      const recordIds = new Set(records.map((r) => r.id));
+      const txIds = new Set(records.map((r) => r.transactionId).filter(Boolean));
 
       if (!isCloudMode || !user) {
         setState((prev) => ({
           ...prev,
-          paidInvoices: prev.paidInvoices.filter((p) => p.id !== record.id),
-          transactions: prev.transactions.filter((t) => t.id !== record.transactionId),
+          paidInvoices: prev.paidInvoices.filter((p) => !recordIds.has(p.id)),
+          transactions: prev.transactions.filter((t) => !txIds.has(t.id)),
         }));
         return;
       }
 
       const uid = user.uid;
-      const path = `users/${uid}/paidInvoices/${record.id}`;
+      const path = `users/${uid}/paidInvoices/${records[0].id}`;
       try {
-        const batch = writeBatch(db);
-        batch.delete(doc(db, 'users', uid, 'paidInvoices', record.id));
-        batch.delete(doc(db, 'users', uid, 'transactions', record.transactionId));
-        await batch.commit();
+        for (const record of records) {
+          await deleteDoc(doc(db, 'users', uid, 'paidInvoices', record.id));
+          if (record.transactionId) {
+            await deleteDoc(doc(db, 'users', uid, 'transactions', record.transactionId)).catch(
+              () => {},
+            );
+          }
+        }
+        setSyncError(null);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
@@ -1227,10 +1291,15 @@ export function useFinanceStore() {
 
   const deleteAccount = useCallback(
     async (accountId: string) => {
+      const fallbackAccountId = state.accounts.find((a) => a.id !== accountId)?.id ?? '';
+
       if (!isCloudMode || !user) {
         setState((prev) => ({
           ...prev,
           accounts: prev.accounts.filter((a) => a.id !== accountId),
+          cards: prev.cards.map((c) =>
+            c.defaultAccountId === accountId ? { ...c, defaultAccountId: fallbackAccountId } : c,
+          ),
         }));
         return;
       }
@@ -1238,12 +1307,20 @@ export function useFinanceStore() {
       const uid = user.uid;
       const path = `users/${uid}/accounts/${accountId}`;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'accounts', accountId));
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'users', uid, 'accounts', accountId));
+        for (const card of state.cards.filter((c) => c.defaultAccountId === accountId)) {
+          batch.update(doc(db, 'users', uid, 'cards', card.id), {
+            defaultAccountId: fallbackAccountId,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [isCloudMode, user],
+    [isCloudMode, user, state.accounts, state.cards],
   );
 
   const updateAccountReconciliation = useCallback(
