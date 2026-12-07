@@ -30,7 +30,7 @@ import {
   getMonthLedgerRows,
   getMonthlyCashFlowSeries,
 } from '../utils/finance';
-import { formatBRL, formatMonthLong, formatShortDate } from '../utils/format';
+import { formatBRL, formatMonthLong, formatShortDate, roundCents } from '../utils/format';
 import { CategoryBarChart, PeriodBarChart } from './charts/CashFlowCharts';
 import type { LaunchMode } from './TransactionModal';
 
@@ -117,6 +117,12 @@ export function OverviewView({
     metrics: getCardMetrics(card, state.cardPurchases, state.paidInvoices),
     invoice: getCardInvoiceSummary(card, monthKey, state.cardPurchases, state.paidInvoices, referenceDate),
   }));
+
+  const totalCardLimit = roundCents(cardSummaries.reduce((sum, c) => sum + c.metrics.limit, 0));
+  const totalCardUsed = roundCents(cardSummaries.reduce((sum, c) => sum + c.metrics.usedLimit, 0));
+  const totalCardAvailable = roundCents(
+    cardSummaries.reduce((sum, c) => sum + Math.max(0, c.metrics.availableLimit), 0),
+  );
 
   const recentMonthEntries = ledger
     .filter((r) => {
@@ -245,38 +251,86 @@ export function OverviewView({
         aria-label="Resumo financeiro do mês"
         className="rounded-2xl border border-slate-200 dark:border-slate-800 fintech-hero-surface overflow-hidden"
       >
-        <div className="p-6 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Saldo disponível · {formatMonthLong(monthKey)}
-              </p>
-              <button
-                type="button"
-                onClick={onToggleHideValues}
-                aria-label={hideValues ? 'Mostrar valores financeiros' : 'Ocultar valores financeiros'}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-              >
-                {hideValues ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
+        <div className="p-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:gap-8">
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Saldo disponível · {formatMonthLong(monthKey)}
+                </p>
+                <button
+                  type="button"
+                  onClick={onToggleHideValues}
+                  aria-label={hideValues ? 'Mostrar valores financeiros' : 'Ocultar valores financeiros'}
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                >
+                  {hideValues ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <p className="font-mono text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                  {money(totalRealizedBalance)}
+                </p>
+                <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                  Previsto:{' '}
+                  <strong
+                    className={
+                      totalProjectedBalance < 0
+                        ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                        : 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                    }
+                  >
+                    {money(totalProjectedBalance)}
+                  </strong>
+                </span>
+              </div>
             </div>
 
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <p className="font-mono text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                {money(totalRealizedBalance)}
-              </p>
-              <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                Previsto:{' '}
-                <strong
-                  className={
-                    totalProjectedBalance < 0
-                      ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                      : 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                  }
-                >
-                  {money(totalProjectedBalance)}
-                </strong>
-              </span>
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 sm:pt-0 sm:border-t-0 sm:border-l sm:pl-8">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Crédito liberado em cartões
+                </p>
+                {state.cards.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('cards')}
+                      className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                    >
+                      Ver cartões
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {state.cards.length > 0 ? (
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <p className="font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-amber-600 dark:text-amber-400">
+                    {money(totalCardAvailable)}
+                  </p>
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                    de {money(totalCardLimit)} · Em uso: {money(totalCardUsed)}
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <p className="font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-slate-400 dark:text-slate-500">
+                    {money(0)}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('cards')}
+                    className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                  >
+                    Cadastrar cartão
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -641,24 +695,49 @@ export function OverviewView({
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {cardSummaries.map(({ card, metrics, invoice }) => (
-                  <div key={card.id} className="flex items-baseline justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                    <div className="min-w-0">
-                      <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate block">
-                        {card.name}
-                      </span>
-                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        Disp. {money(metrics.availableLimit)}
-                      </span>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white block">
-                        {money(invoice.total)}
-                      </span>
-                      {invoice.status === 'paid' && (
-                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                          Paga
+                  <div key={card.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate block">
+                          {card.name}
                         </span>
-                      )}
+                        <span className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
+                          Liberado {money(Math.max(0, metrics.availableLimit))}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                          {' '}
+                          / {money(metrics.limit)}
+                        </span>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white block">
+                          {money(invoice.total)}
+                        </span>
+                        <span
+                          className={`text-[11px] font-medium ${
+                            invoice.status === 'paid'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {invoice.status === 'paid' ? 'Fatura paga' : 'Fatura do mês'}
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className="h-1 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          metrics.utilizationPercent >= 80
+                            ? 'bg-rose-500'
+                            : metrics.utilizationPercent >= 50
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.min(100, metrics.utilizationPercent)}%` }}
+                      />
                     </div>
                   </div>
                 ))}
