@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AccountsView } from './components/AccountsView';
 import { CardsView } from './components/CardsView';
 import { CategoriesView } from './components/CategoriesView';
+import { EasyImportBanner } from './components/EasyImportBanner';
 import { ExpensesView } from './components/ExpensesView';
 import { HellenicBackdrop } from './components/HellenicBackdrop';
 import { Layout } from './components/Layout';
@@ -216,6 +217,16 @@ export default function App() {
             {store.syncError || store.authError}
           </div>
         )}
+
+        <EasyImportBanner
+          state={state}
+          isCloudMode={store.isCloudMode}
+          onImportBatch={store.importTransactionsBatch}
+          onGoToExpenses={(targetMonthKey) => {
+            if (targetMonthKey) setMonthKey(targetMonthKey);
+            setActiveTab('expenses');
+          }}
+        />
 
         {activeTab === 'overview' && (
           <OverviewView

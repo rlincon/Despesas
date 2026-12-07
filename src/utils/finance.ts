@@ -303,6 +303,52 @@ export function getMonthLedgerRows(
 }
 
 /**
+ * Generates an inclusive, chronologically sorted list of YYYY-MM keys
+ * between `startMonthKey` and `endMonthKey` (swaps if reversed; capped at `maxMonths`).
+ */
+export function enumerateMonthKeys(
+  startMonthKey: string,
+  endMonthKey: string,
+  maxMonths = 60,
+): string[] {
+  const from = startMonthKey <= endMonthKey ? startMonthKey : endMonthKey;
+  const to = startMonthKey <= endMonthKey ? endMonthKey : startMonthKey;
+
+  const keys: string[] = [];
+  let cursor = from;
+  while (cursor <= to && keys.length < maxMonths) {
+    keys.push(cursor);
+    if (cursor === to) break;
+    cursor = addMonthsToMonthKey(cursor, 1);
+  }
+  return keys;
+}
+
+/**
+ * Returns the unified ledger across an inclusive range of months (`startMonthKey` .. `endMonthKey`),
+ * preserving zero double-counting of card invoices and sorting chronologically (oldest overdue first).
+ */
+export function getMonthRangeLedgerRows(
+  state: AppState,
+  startMonthKey: string,
+  endMonthKey: string,
+  referenceDate: string,
+): MonthLedgerRow[] {
+  const monthKeys = enumerateMonthKeys(startMonthKey, endMonthKey);
+  const combined: MonthLedgerRow[] = [];
+
+  for (const mk of monthKeys) {
+    combined.push(...getMonthLedgerRows(state, mk, referenceDate));
+  }
+
+  return combined.sort((a, b) => {
+    const dateDiff = a.date.localeCompare(b.date);
+    if (dateDiff !== 0) return dateDiff;
+    return a.description.localeCompare(b.description);
+  });
+}
+
+/**
  * Computes checking account balances up to the end of `monthKey`:
  * - realizedBalance: initialBalance + settled/paid movements up to end of `monthKey`
  * - projectedBalance: realizedBalance + all pending movements & unpaid card invoices linked to this account up to `monthKey`

@@ -672,6 +672,74 @@ export function useFinanceStore() {
     [isCloudMode, user],
   );
 
+  const importTransactionsBatch = useCallback(
+    async (entries: Transaction[]): Promise<number> => {
+      const existingIds = new Set(state.transactions.map((t) => t.id));
+      const sanitized: Transaction[] = [];
+
+      for (const entry of entries) {
+        if (!entry.id || existingIds.has(entry.id)) continue;
+        existingIds.add(entry.id);
+        sanitized.push({
+          ...entry,
+          description: sanitizeString(entry.description, 140, 'Lançamento'),
+          amount: roundCents(Math.max(0.01, entry.amount)),
+          paidAt: entry.paid ? entry.paidAt || entry.date : undefined,
+          notes: entry.notes ? sanitizeString(entry.notes, 300) : undefined,
+        });
+      }
+
+      if (sanitized.length === 0) return 0;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          transactions: [...prev.transactions, ...sanitized],
+        }));
+        return sanitized.length;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/transactions`;
+      try {
+        // Chunk writes into batches of 100 for safe Firestore commits
+        for (let i = 0; i < sanitized.length; i += 100) {
+          const chunk = sanitized.slice(i, i + 100);
+          const batch = writeBatch(db);
+          for (const entry of chunk) {
+            const docData = stripUndefined({
+              ownerId: uid,
+              kind: entry.kind,
+              description: entry.description,
+              amount: entry.amount,
+              date: entry.date,
+              categoryId: entry.categoryId,
+              accountId: entry.accountId,
+              destinationAccountId: entry.destinationAccountId,
+              paid: entry.paid,
+              paidAt: entry.paid ? entry.paidAt || entry.date : undefined,
+              recurrenceMode: entry.recurrenceMode,
+              seriesId: entry.seriesId,
+              installmentNumber: entry.installmentNumber,
+              installmentTotal: entry.installmentTotal,
+              notes: entry.notes,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, path, entry.id), docData);
+          }
+          await batch.commit();
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+        throw error;
+      }
+
+      return sanitized.length;
+    },
+    [isCloudMode, user, state.transactions],
+  );
+
   const updateTransaction = useCallback(
     async (transactionId: string, payload: UpdateTransactionPayload) => {
       const cleanDesc = sanitizeString(payload.description, 140, 'Lançamento');
@@ -1650,6 +1718,7 @@ export function useFinanceStore() {
     signOutUser,
     enterLocalMode,
     addTransaction,
+    importTransactionsBatch,
     updateTransaction,
     toggleTransactionPaid,
     deleteTransaction,
