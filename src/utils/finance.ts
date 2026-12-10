@@ -369,6 +369,92 @@ export function getMonthRangeLedgerRows(
 }
 
 /**
+ * Returns all unpaid outflows (direct expenses and unpaid credit card invoices)
+ * strictly earlier than `beforeMonthKey` (YYYY-MM), sorted oldest-first so
+ * overdue/unpaid bills from previous months are never overlooked.
+ */
+export function getPriorUnpaidLedgerRows(
+  state: AppState,
+  beforeMonthKey: string,
+  referenceDate: string,
+): MonthLedgerRow[] {
+  const rows: MonthLedgerRow[] = [];
+
+  for (const tx of state.transactions) {
+    if (tx.paid || tx.kind !== 'expense') continue;
+    const txMonth = getMonthKeyFromDate(tx.date);
+    if (txMonth >= beforeMonthKey) continue;
+
+    rows.push({
+      id: tx.id,
+      source: 'transaction',
+      kind: tx.kind,
+      description: tx.description,
+      amount: tx.amount,
+      date: tx.date,
+      categoryId: tx.categoryId,
+      accountId: tx.accountId,
+      paid: false,
+      paidAt: tx.paidAt,
+      recurrenceMode: tx.recurrenceMode,
+      seriesId: tx.seriesId,
+      installmentNumber: tx.installmentNumber,
+      installmentTotal: tx.installmentTotal,
+      cardId: tx.linkedCardId,
+      invoiceMonth: tx.linkedInvoiceMonth,
+      transactionRef: tx,
+    });
+  }
+
+  // Also include any unpaid credit card invoices from months strictly before `beforeMonthKey`
+  const priorMonthsByCard = new Map<string, Set<string>>();
+  for (const purchase of state.cardPurchases) {
+    if (purchase.invoiceMonth >= beforeMonthKey) continue;
+    const set = priorMonthsByCard.get(purchase.cardId) ?? new Set<string>();
+    set.add(purchase.invoiceMonth);
+    priorMonthsByCard.set(purchase.cardId, set);
+  }
+
+  for (const card of state.cards) {
+    const months = priorMonthsByCard.get(card.id);
+    if (!months) continue;
+
+    for (const invMonth of months) {
+      const summary = getCardInvoiceSummary(
+        card,
+        invMonth,
+        state.cardPurchases,
+        state.paidInvoices,
+        referenceDate,
+      );
+      if (summary.status === 'paid' || summary.total <= 0) continue;
+
+      rows.push({
+        id: `auto-invoice-${card.id}-${invMonth}`,
+        source: 'card_invoice',
+        kind: 'invoice_payment',
+        description: `Fatura ${card.name}`,
+        amount: summary.total,
+        date: summary.dueDate,
+        categoryId: INVOICE_CATEGORY_ID,
+        accountId: card.defaultAccountId,
+        paid: false,
+        cardId: card.id,
+        invoiceMonth: invMonth,
+        invoiceItemCount: summary.items.length,
+        invoiceStatus: summary.status,
+      });
+    }
+  }
+
+  return rows.sort((a, b) => {
+    const dateDiff = a.date.localeCompare(b.date);
+    if (dateDiff !== 0) return dateDiff;
+    return a.description.localeCompare(b.description);
+  });
+}
+
+/**
  * Computes checking account balances up to the end of `monthKey`:
  * - realizedBalance: initialBalance + settled/paid movements up to end of `monthKey`
  * - projectedBalance: realizedBalance + all pending movements & unpaid card invoices linked to this account up to `monthKey`

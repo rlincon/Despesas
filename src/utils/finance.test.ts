@@ -13,6 +13,7 @@ import {
   getFutureCommitments,
   getMonthLedgerRows,
   getMonthlyCashFlowSeries,
+  getPriorUnpaidLedgerRows,
 } from './finance';
 import type { AppState, CreditCard } from '../types/finance';
 
@@ -364,4 +365,80 @@ test('advance-paid future invoices show R$ 0,00 remaining and new 10x purchases 
   assert.equal(metricsResettled.usedLimit, 531);
   assert.equal(metricsResettled.availableLimit, 4469);
 });
+
+test('getPriorUnpaidLedgerRows surfaces unpaid expenses and invoices from prior months without duplicating current month', () => {
+  const state = makeBaseState();
+  state.transactions.push(
+    {
+      id: 'tx-nov-copel',
+      kind: 'expense',
+      description: 'Copel',
+      amount: 590,
+      date: '2026-11-20',
+      categoryId: 'cat-moradia',
+      accountId: 'acc-itau',
+      paid: false,
+      recurrenceMode: 'fixed',
+    },
+    {
+      id: 'tx-nov-paid',
+      kind: 'expense',
+      description: 'Conta Paga Nov',
+      amount: 100,
+      date: '2026-11-10',
+      categoryId: 'cat-moradia',
+      accountId: 'acc-itau',
+      paid: true,
+      paidAt: '2026-11-10',
+      recurrenceMode: 'single',
+    },
+    {
+      id: 'tx-nov-income',
+      kind: 'income',
+      description: 'Receita Aberta Nov',
+      amount: 500,
+      date: '2026-11-05',
+      categoryId: 'cat-salario',
+      accountId: 'acc-itau',
+      paid: false,
+      recurrenceMode: 'single',
+    },
+    {
+      id: 'tx-dec-copel',
+      kind: 'expense',
+      description: 'Copel',
+      amount: 590,
+      date: '2026-12-04',
+      categoryId: 'cat-moradia',
+      accountId: 'acc-itau',
+      paid: false,
+      recurrenceMode: 'fixed',
+    },
+  );
+  state.cardPurchases.push({
+    id: 'cp-nov',
+    cardId: nubankCard.id,
+    description: 'Farmácia Out',
+    amount: 120,
+    totalPurchaseAmount: 120,
+    purchaseDate: '2026-10-15',
+    invoiceMonth: '2026-11',
+    categoryId: 'cat-alimentacao',
+    recurrenceMode: 'single',
+  });
+
+  const prior = getPriorUnpaidLedgerRows(state, '2026-12', '2026-12-10');
+  assert.equal(prior.length, 2);
+  // Oldest first: Nov card invoice due 2026-11-05, then Nov Copel due 2026-11-20
+  assert.equal(prior[0].source, 'card_invoice');
+  assert.equal(prior[0].invoiceMonth, '2026-11');
+  assert.equal(prior[0].amount, 120);
+  assert.equal(prior[1].id, 'tx-nov-copel');
+  assert.equal(prior[1].amount, 590);
+
+  // When range starts in 2026-11, Nov items are not returned as "prior"
+  const priorBeforeNov = getPriorUnpaidLedgerRows(state, '2026-11', '2026-12-10');
+  assert.equal(priorBeforeNov.length, 0);
+});
+
 

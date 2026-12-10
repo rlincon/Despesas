@@ -16,6 +16,7 @@ import {
   getCardInvoiceSummary,
   getMonthLedgerRows,
   getMonthRangeLedgerRows,
+  getPriorUnpaidLedgerRows,
 } from '../utils/finance';
 import {
   addMonthsToMonthKey,
@@ -25,6 +26,7 @@ import {
   formatMonthShort,
   formatShortDate,
   getMonthKeyFromDate,
+  roundCents,
 } from '../utils/format';
 import type { LaunchMode } from './TransactionModal';
 
@@ -69,6 +71,7 @@ export function ExpensesView({
   const [rangeEndMonth, setRangeEndMonth] = useState<string>(() => monthKey);
 
   const [filter, setFilter] = useState<LedgerFilter>('all');
+  const [includePriorPending, setIncludePriorPending] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [accountFilter, setAccountFilter] = useState('all');
@@ -84,6 +87,7 @@ export function ExpensesView({
     return { from, to, monthKeys };
   }, [rangeStartMonth, rangeEndMonth, monthKey]);
 
+  const activeStartMonth = periodMode === 'single' ? monthKey : normalizedRange.from;
   const isMultiMonth = periodMode === 'range' && normalizedRange.monthKeys.length > 1;
 
   const periodLabel = useMemo(() => {
@@ -101,8 +105,38 @@ export function ExpensesView({
     return getMonthRangeLedgerRows(state, normalizedRange.from, normalizedRange.to, referenceDate);
   }, [periodMode, state, monthKey, normalizedRange.from, normalizedRange.to, referenceDate]);
 
+  const priorUnpaidRows = useMemo(
+    () => getPriorUnpaidLedgerRows(state, activeStartMonth, referenceDate),
+    [state, activeStartMonth, referenceDate],
+  );
+
+  const priorSummary = useMemo(() => {
+    let total = 0;
+    let overdueTotal = 0;
+    let overdueCount = 0;
+    for (const r of priorUnpaidRows) {
+      total = roundCents(total + r.amount);
+      if (isRowOverdue(r, referenceDate)) {
+        overdueTotal = roundCents(overdueTotal + r.amount);
+        overdueCount += 1;
+      }
+    }
+    return {
+      count: priorUnpaidRows.length,
+      total,
+      overdueCount,
+      overdueTotal,
+    };
+  }, [priorUnpaidRows, referenceDate]);
+
+  const includesPriorInCurrentTab =
+    (filter === 'pending' || filter === 'overdue') &&
+    includePriorPending &&
+    priorUnpaidRows.length > 0;
+
   const filteredRows = useMemo(() => {
-    return allRows.filter((row) => {
+    const sourceRows = includesPriorInCurrentTab ? [...priorUnpaidRows, ...allRows] : allRows;
+    return sourceRows.filter((row) => {
       if (filter === 'overdue' && !isRowOverdue(row, referenceDate)) return false;
       if (filter === 'pending' && (row.paid || row.kind === 'income')) return false;
       if (filter === 'paid' && !row.paid) return false;
@@ -124,7 +158,17 @@ export function ExpensesView({
       }
       return true;
     });
-  }, [allRows, filter, categoryFilter, accountFilter, search, state.categories, referenceDate]);
+  }, [
+    allRows,
+    priorUnpaidRows,
+    includesPriorInCurrentTab,
+    filter,
+    categoryFilter,
+    accountFilter,
+    search,
+    state.categories,
+    referenceDate,
+  ]);
 
   const groupedByMonth = useMemo(() => {
     const groups: Array<{
@@ -179,6 +223,7 @@ export function ExpensesView({
     let invoices = 0;
     let paidOutflows = 0;
     let pendingOutflows = 0;
+    let pendingCount = 0;
     let overdueOutflows = 0;
     let overdueCount = 0;
 
@@ -191,6 +236,7 @@ export function ExpensesView({
           paidOutflows += r.amount;
         } else {
           pendingOutflows += r.amount;
+          pendingCount += 1;
           if (isRowOverdue(r, referenceDate)) {
             overdueOutflows += r.amount;
             overdueCount += 1;
@@ -202,6 +248,7 @@ export function ExpensesView({
           paidOutflows += r.amount;
         } else {
           pendingOutflows += r.amount;
+          pendingCount += 1;
           if (isRowOverdue(r, referenceDate)) {
             overdueOutflows += r.amount;
             overdueCount += 1;
@@ -217,11 +264,18 @@ export function ExpensesView({
       totalOutflows: directExpenses + invoices,
       paidOutflows,
       pendingOutflows,
+      pendingCount,
       overdueOutflows,
       overdueCount,
       net: incomes - directExpenses - invoices,
     };
   }, [allRows, referenceDate]);
+
+  const combinedOverdueCount = totals.overdueCount + priorSummary.overdueCount;
+  const combinedOverdueOutflows = roundCents(totals.overdueOutflows + priorSummary.overdueTotal);
+  const combinedPendingCount = totals.pendingCount + priorSummary.count;
+  const showMonthGroups =
+    isMultiMonth || includesPriorInCurrentTab || groupedByMonth.length > 1;
 
   function activateRangeMode() {
     setRangeStartMonth(addMonthsToMonthKey(monthKey, -1));
@@ -236,28 +290,46 @@ export function ExpensesView({
   }
 
   function getStatusLabel(row: MonthLedgerRow): { text: string; className: string } {
+    const isPriorMonth = getMonthKeyFromDate(row.date) < activeStartMonth;
     if (row.paid) {
       return { text: 'Conciliado', className: 'text-emerald-600 dark:text-emerald-400 font-medium' };
     }
     if (row.source === 'card_invoice') {
       if (row.invoiceStatus === 'overdue') {
-        return { text: 'Fatura vencida', className: 'text-rose-600 dark:text-rose-400 font-medium' };
+        return {
+          text: isPriorMonth ? 'Fatura vencida · Mês anterior' : 'Fatura vencida',
+          className: 'text-rose-600 dark:text-rose-400 font-medium',
+        };
       }
       if (row.invoiceStatus === 'closed') {
-        return { text: 'Fatura fechada', className: 'text-amber-600 dark:text-amber-400 font-medium' };
+        return {
+          text: isPriorMonth ? 'Fatura fechada · Mês anterior' : 'Fatura fechada',
+          className: 'text-amber-600 dark:text-amber-400 font-medium',
+        };
       }
-      return { text: 'Fatura aberta', className: 'text-slate-600 dark:text-slate-400' };
+      return {
+        text: isPriorMonth ? 'Fatura aberta · Mês anterior' : 'Fatura aberta',
+        className: 'text-slate-600 dark:text-slate-400',
+      };
     }
     if (row.kind === 'income') {
       return { text: 'Previsto', className: 'text-slate-500 dark:text-slate-400' };
     }
     if (row.date < referenceDate) {
-      return { text: 'Vencido', className: 'text-rose-600 dark:text-rose-400 font-medium' };
+      return {
+        text: isPriorMonth ? 'Vencido · Mês anterior' : 'Vencido',
+        className: 'text-rose-600 dark:text-rose-400 font-medium',
+      };
     }
     if (row.date === referenceDate) {
       return { text: 'Vence hoje', className: 'text-amber-600 dark:text-amber-400 font-medium' };
     }
-    return { text: 'A pagar', className: 'text-slate-600 dark:text-slate-400' };
+    return {
+      text: isPriorMonth ? 'Pendente · Mês anterior' : 'A pagar',
+      className: isPriorMonth
+        ? 'text-amber-700 dark:text-amber-400 font-medium'
+        : 'text-slate-600 dark:text-slate-400',
+    };
   }
 
   function renderMobileRowCard(row: MonthLedgerRow) {
@@ -291,7 +363,7 @@ export function ExpensesView({
               </p>
             </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {isMultiMonth ? formatFullDate(row.date) : formatShortDate(row.date)} ·{' '}
+              {showMonthGroups ? formatFullDate(row.date) : formatShortDate(row.date)} ·{' '}
               {category?.name ?? 'Outros'}
               {account ? ` · ${account.name}` : ''}
             </p>
@@ -411,7 +483,7 @@ export function ExpensesView({
         }`}
       >
         <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
-          {isMultiMonth ? formatFullDate(row.date) : formatShortDate(row.date)}
+          {showMonthGroups ? formatFullDate(row.date) : formatShortDate(row.date)}
         </td>
 
         <td className="py-3 px-3">
@@ -732,7 +804,10 @@ export function ExpensesView({
 
         <button
           type="button"
-          onClick={() => setFilter((curr) => (curr === 'overdue' ? 'all' : 'overdue'))}
+          onClick={() => {
+            setIncludePriorPending(true);
+            setFilter((curr) => (curr === 'overdue' ? 'all' : 'overdue'));
+          }}
           className={`p-4 sm:p-5 text-left transition-colors ${
             filter === 'overdue'
               ? 'bg-rose-50/70 dark:bg-rose-500/10'
@@ -740,24 +815,26 @@ export function ExpensesView({
           }`}
         >
           <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            {totals.overdueCount > 0 && (
+            {combinedOverdueCount > 0 && (
               <AlertTriangle className="h-3.5 w-3.5 text-rose-500 shrink-0" aria-hidden="true" />
             )}
             Vencidas (em atraso)
           </p>
           <p
             className={`mt-1 font-mono text-base sm:text-lg font-semibold tabular-nums whitespace-nowrap ${
-              totals.overdueCount > 0
+              combinedOverdueCount > 0
                 ? 'text-rose-600 dark:text-rose-400'
                 : 'text-slate-400 dark:text-slate-500'
             }`}
           >
-            {totals.overdueCount > 0 ? `-${formatBRL(totals.overdueOutflows)}` : formatBRL(0)}
+            {combinedOverdueCount > 0 ? `-${formatBRL(combinedOverdueOutflows)}` : formatBRL(0)}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {totals.overdueCount === 0
+            {combinedOverdueCount === 0
               ? 'Nenhuma conta atrasada'
-              : `${totals.overdueCount} ${totals.overdueCount === 1 ? 'conta atrasada' : 'contas atrasadas'}`}
+              : priorSummary.overdueCount > 0
+                ? `${combinedOverdueCount} atrasadas · ${priorSummary.overdueCount} de meses ant.`
+                : `${combinedOverdueCount} ${combinedOverdueCount === 1 ? 'conta atrasada' : 'contas atrasadas'}`}
           </p>
         </button>
 
@@ -772,18 +849,31 @@ export function ExpensesView({
               {formatBRL(totals.pendingOutflows)}
             </span>
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Saldo líquido:{' '}
-            <span
-              className={`font-mono font-medium tabular-nums ${
-                totals.net >= 0
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-rose-600 dark:text-rose-400'
-              }`}
+          {priorSummary.count > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setIncludePriorPending(true);
+                setFilter('pending');
+              }}
+              className="mt-0.5 text-left text-[11px] font-medium text-amber-700 dark:text-amber-400 hover:underline font-mono tabular-nums"
             >
-              {formatBRL(totals.net, { signed: true })}
-            </span>
-          </p>
+              +{formatBRL(priorSummary.total)} de meses anteriores ({priorSummary.count})
+            </button>
+          ) : (
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Saldo líquido:{' '}
+              <span
+                className={`font-mono font-medium tabular-nums ${
+                  totals.net >= 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {formatBRL(totals.net, { signed: true })}
+              </span>
+            </p>
+          )}
         </div>
       </section>
 
@@ -795,9 +885,13 @@ export function ExpensesView({
               { id: 'all' as const, label: 'Todos' },
               {
                 id: 'overdue' as const,
-                label: totals.overdueCount > 0 ? `Vencidos (${totals.overdueCount})` : 'Vencidos',
+                label:
+                  combinedOverdueCount > 0 ? `Vencidos (${combinedOverdueCount})` : 'Vencidos',
               },
-              { id: 'pending' as const, label: 'A Pagar' },
+              {
+                id: 'pending' as const,
+                label: combinedPendingCount > 0 ? `A Pagar (${combinedPendingCount})` : 'A Pagar',
+              },
               { id: 'paid' as const, label: 'Conciliados' },
               { id: 'income' as const, label: 'Receitas' },
             ].map((item) => (
@@ -810,7 +904,7 @@ export function ExpensesView({
                     ? item.id === 'overdue'
                       ? 'bg-rose-600 text-white shadow-xs'
                       : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : item.id === 'overdue' && totals.overdueCount > 0
+                    : item.id === 'overdue' && combinedOverdueCount > 0
                       ? 'text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
@@ -866,6 +960,82 @@ export function ExpensesView({
           </div>
         </div>
 
+        {/* Prior-month pending bills context strip */}
+        {priorSummary.count > 0 && (filter === 'pending' || filter === 'overdue') && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 dark:border-amber-500/20 bg-amber-50/70 dark:bg-amber-500/8 px-4 sm:px-5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-amber-950 dark:text-amber-200">
+              <AlertTriangle
+                className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                aria-hidden="true"
+              />
+              {includePriorPending ? (
+                <span>
+                  Exibindo{' '}
+                  <strong>
+                    {priorSummary.count}{' '}
+                    {priorSummary.count === 1
+                      ? 'conta pendente de mês anterior'
+                      : 'contas pendentes de meses anteriores'}
+                  </strong>{' '}
+                  (<span className="font-mono tabular-nums">{formatBRL(priorSummary.total)}</span>)
+                  no topo para você quitar primeiro as atrasadas.
+                </span>
+              ) : (
+                <span>
+                  Há{' '}
+                  <strong>
+                    {priorSummary.count}{' '}
+                    {priorSummary.count === 1
+                      ? 'conta em aberto de mês anterior'
+                      : 'contas em aberto de meses anteriores'}
+                  </strong>{' '}
+                  (<span className="font-mono tabular-nums">{formatBRL(priorSummary.total)}</span>)
+                  ocultas nesta lista.
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIncludePriorPending((v) => !v)}
+              className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap shrink-0"
+            >
+              {includePriorPending ? 'Ocultar meses anteriores' : 'Mostrar meses anteriores'}
+            </button>
+          </div>
+        )}
+
+        {priorSummary.count > 0 && filter === 'all' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200/80 dark:border-rose-500/20 bg-rose-50/60 dark:bg-rose-500/8 px-4 sm:px-5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-rose-900 dark:text-rose-200">
+              <AlertTriangle
+                className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                Atenção:{' '}
+                <strong>
+                  {priorSummary.count}{' '}
+                  {priorSummary.count === 1
+                    ? 'conta em aberto de mês anterior'
+                    : 'contas em aberto de meses anteriores'}
+                </strong>{' '}
+                (<span className="font-mono tabular-nums">{formatBRL(priorSummary.total)}</span>)
+                antes de {periodLabel}.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIncludePriorPending(true);
+                setFilter('pending');
+              }}
+              className="rounded-md bg-rose-600 hover:bg-rose-500 px-3 py-1 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Ver em A Pagar
+            </button>
+          </div>
+        )}
+
         {/* Ledger List (Mobile cards + Desktop table) */}
         {filteredRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
@@ -888,31 +1058,45 @@ export function ExpensesView({
           <>
             {/* Mobile Stacked Cards */}
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80 md:hidden">
-              {isMultiMonth
-                ? groupedByMonth.map((group) => (
-                    <div key={group.monthKey}>
-                      <div className="flex items-center justify-between gap-2 bg-slate-100/90 dark:bg-slate-900/90 px-4 py-2 border-y border-slate-200/80 dark:border-slate-800">
-                        <div>
-                          <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                            {formatMonthLong(group.monthKey)}
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {group.rows.length}{' '}
-                            {group.rows.length === 1 ? 'lançamento' : 'lançamentos'}
-                            {group.overdueCount > 0 ? ` · ${group.overdueCount} venc.` : ''}
-                          </p>
+              {showMonthGroups
+                ? groupedByMonth.map((group) => {
+                    const isPriorGroup = group.monthKey < activeStartMonth;
+                    return (
+                      <div key={group.monthKey}>
+                        <div
+                          className={`flex items-center justify-between gap-2 px-4 py-2 border-y ${
+                            isPriorGroup
+                              ? 'bg-rose-50/80 dark:bg-rose-500/12 border-rose-200/80 dark:border-rose-500/25'
+                              : 'bg-slate-100/90 dark:bg-slate-900/90 border-slate-200/80 dark:border-slate-800'
+                          }`}
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                              {formatMonthLong(group.monthKey)}
+                              {isPriorGroup && (
+                                <span className="ml-1.5 font-medium text-rose-700 dark:text-rose-300">
+                                  · Mês anterior
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {group.rows.length}{' '}
+                              {group.rows.length === 1 ? 'lançamento' : 'lançamentos'}
+                              {group.overdueCount > 0 ? ` · ${group.overdueCount} venc.` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right font-mono text-xs tabular-nums">
+                            <p className="font-semibold text-slate-800 dark:text-slate-200">
+                              Em aberto: {formatBRL(group.pendingOutflows)}
+                            </p>
+                          </div>
                         </div>
-                        <div className="text-right font-mono text-xs tabular-nums">
-                          <p className="font-semibold text-slate-800 dark:text-slate-200">
-                            Em aberto: {formatBRL(group.pendingOutflows)}
-                          </p>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {group.rows.map((row) => renderMobileRowCard(row))}
                         </div>
                       </div>
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                        {group.rows.map((row) => renderMobileRowCard(row))}
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 : filteredRows.map((row) => renderMobileRowCard(row))}
             </div>
 
@@ -931,47 +1115,61 @@ export function ExpensesView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                  {isMultiMonth
-                    ? groupedByMonth.map((group) => (
-                        <Fragment key={group.monthKey}>
-                          <tr className="bg-slate-100/80 dark:bg-slate-900/80">
-                            <td colSpan={7} className="px-5 py-2">
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-slate-900 dark:text-white">
-                                    {formatMonthLong(group.monthKey)}
-                                  </span>
-                                  <span className="text-slate-500 dark:text-slate-400">
-                                    · {group.rows.length}{' '}
-                                    {group.rows.length === 1 ? 'lançamento' : 'lançamentos'}
-                                  </span>
-                                  {group.overdueCount > 0 && (
-                                    <span className="font-medium text-rose-600 dark:text-rose-400">
-                                      · {group.overdueCount}{' '}
-                                      {group.overdueCount === 1 ? 'vencida' : 'vencidas'} (
-                                      {formatBRL(group.overdueOutflows)})
+                  {showMonthGroups
+                    ? groupedByMonth.map((group) => {
+                        const isPriorGroup = group.monthKey < activeStartMonth;
+                        return (
+                          <Fragment key={group.monthKey}>
+                            <tr
+                              className={
+                                isPriorGroup
+                                  ? 'bg-rose-50/75 dark:bg-rose-500/12'
+                                  : 'bg-slate-100/80 dark:bg-slate-900/80'
+                              }
+                            >
+                              <td colSpan={7} className="px-5 py-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-semibold text-slate-900 dark:text-white">
+                                      {formatMonthLong(group.monthKey)}
                                     </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-4 font-mono tabular-nums text-xs">
-                                  {group.incomes > 0 && (
-                                    <span className="text-emerald-700 dark:text-emerald-400">
-                                      Entradas +{formatBRL(group.incomes)}
+                                    {isPriorGroup && (
+                                      <span className="font-semibold text-rose-700 dark:text-rose-300">
+                                        · Pendentes de mês anterior
+                                      </span>
+                                    )}
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      · {group.rows.length}{' '}
+                                      {group.rows.length === 1 ? 'lançamento' : 'lançamentos'}
                                     </span>
-                                  )}
-                                  <span className="text-slate-700 dark:text-slate-300">
-                                    Saídas -{formatBRL(group.outflows)}
-                                  </span>
-                                  <span className="font-semibold text-slate-900 dark:text-white">
-                                    Em aberto: {formatBRL(group.pendingOutflows)}
-                                  </span>
+                                    {group.overdueCount > 0 && (
+                                      <span className="font-medium text-rose-600 dark:text-rose-400">
+                                        · {group.overdueCount}{' '}
+                                        {group.overdueCount === 1 ? 'vencida' : 'vencidas'} (
+                                        {formatBRL(group.overdueOutflows)})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-4 font-mono tabular-nums text-xs">
+                                    {group.incomes > 0 && (
+                                      <span className="text-emerald-700 dark:text-emerald-400">
+                                        Entradas +{formatBRL(group.incomes)}
+                                      </span>
+                                    )}
+                                    <span className="text-slate-700 dark:text-slate-300">
+                                      Saídas -{formatBRL(group.outflows)}
+                                    </span>
+                                    <span className="font-semibold text-slate-900 dark:text-white">
+                                      Em aberto: {formatBRL(group.pendingOutflows)}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            </td>
-                          </tr>
-                          {group.rows.map((row) => renderDesktopRow(row))}
-                        </Fragment>
-                      ))
+                              </td>
+                            </tr>
+                            {group.rows.map((row) => renderDesktopRow(row))}
+                          </Fragment>
+                        );
+                      })
                     : filteredRows.map((row) => renderDesktopRow(row))}
                 </tbody>
               </table>
