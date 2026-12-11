@@ -1,6 +1,8 @@
 import { Fragment, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   CalendarRange,
   Check,
   CreditCard as CreditCardIcon,
@@ -9,10 +11,12 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { AppState, CardInvoiceSummary, MonthLedgerRow, Transaction } from '../types/finance';
 import {
   enumerateMonthKeys,
+  getAllLedgerRows,
   getCardInvoiceSummary,
   getMonthLedgerRows,
   getMonthRangeLedgerRows,
@@ -32,6 +36,15 @@ import type { LaunchMode } from './TransactionModal';
 
 type LedgerFilter = 'all' | 'overdue' | 'pending' | 'paid' | 'income';
 type PeriodMode = 'single' | 'range';
+type SortOrder = 'desc' | 'asc';
+type TypeFilter = 'all' | 'single' | 'installment' | 'fixed' | 'invoice';
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
 
 interface ExpensesViewProps {
   state: AppState;
@@ -71,10 +84,13 @@ export function ExpensesView({
   const [rangeEndMonth, setRangeEndMonth] = useState<string>(() => monthKey);
 
   const [filter, setFilter] = useState<LedgerFilter>('all');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [includePriorPending, setIncludePriorPending] = useState(true);
   const [search, setSearch] = useState('');
+  const [searchAllMonths, setSearchAllMonths] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [accountFilter, setAccountFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<MonthLedgerRow | null>(null);
   const [confirmReopenRow, setConfirmReopenRow] = useState<MonthLedgerRow | null>(null);
 
@@ -105,6 +121,11 @@ export function ExpensesView({
     return getMonthRangeLedgerRows(state, normalizedRange.from, normalizedRange.to, referenceDate);
   }, [periodMode, state, monthKey, normalizedRange.from, normalizedRange.to, referenceDate]);
 
+  const allHistoryRows = useMemo(
+    () => (searchAllMonths ? getAllLedgerRows(state, referenceDate) : []),
+    [searchAllMonths, state, referenceDate],
+  );
+
   const priorUnpaidRows = useMemo(
     () => getPriorUnpaidLedgerRows(state, activeStartMonth, referenceDate),
     [state, activeStartMonth, referenceDate],
@@ -130,45 +151,117 @@ export function ExpensesView({
   }, [priorUnpaidRows, referenceDate]);
 
   const includesPriorInCurrentTab =
+    !searchAllMonths &&
     (filter === 'pending' || filter === 'overdue') &&
     includePriorPending &&
     priorUnpaidRows.length > 0;
 
+  const hasActiveSearchFilters = Boolean(
+    search.trim() ||
+      categoryFilter !== 'all' ||
+      accountFilter !== 'all' ||
+      typeFilter !== 'all' ||
+      searchAllMonths,
+  );
+
   const filteredRows = useMemo(() => {
-    const sourceRows = includesPriorInCurrentTab ? [...priorUnpaidRows, ...allRows] : allRows;
-    return sourceRows.filter((row) => {
+    const sourceRows = searchAllMonths
+      ? allHistoryRows
+      : includesPriorInCurrentTab
+        ? [...priorUnpaidRows, ...allRows]
+        : allRows;
+
+    const rawQuery = search.trim();
+    const normQuery = rawQuery ? normalizeSearchText(rawQuery) : '';
+    const numericQuery = rawQuery.replace(/[R$\s.]/g, '').replace(',', '.');
+
+    const matches = sourceRows.filter((row) => {
       if (filter === 'overdue' && !isRowOverdue(row, referenceDate)) return false;
       if (filter === 'pending' && (row.paid || row.kind === 'income')) return false;
       if (filter === 'paid' && !row.paid) return false;
       if (filter === 'income' && row.kind !== 'income') return false;
       if (categoryFilter !== 'all' && row.categoryId !== categoryFilter) return false;
       if (accountFilter !== 'all' && row.accountId !== accountFilter) return false;
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
+      if (typeFilter !== 'all') {
+        if (typeFilter === 'invoice' && row.kind !== 'invoice_payment') return false;
+        if (typeFilter !== 'invoice' && (row.kind === 'invoice_payment' || row.recurrenceMode !== typeFilter)) {
+          return false;
+        }
+      }
+      if (normQuery) {
         const catName =
-          state.categories.find((c) => c.id === row.categoryId)?.name.toLowerCase() ?? '';
-        const notes = row.transactionRef?.notes?.toLowerCase() ?? '';
-        if (
-          !row.description.toLowerCase().includes(q) &&
-          !catName.includes(q) &&
-          !notes.includes(q)
-        ) {
+          state.categories.find((c) => c.id === row.categoryId)?.name ?? '';
+        const accName =
+          state.accounts.find((a) => a.id === row.accountId)?.name ?? '';
+        const notes = row.transactionRef?.notes ?? '';
+        const installmentTag = row.installmentTotal
+          ? `${row.installmentNumber}/${row.installmentTotal}`
+          : '';
+        const haystack = normalizeSearchText(
+          [
+            row.description,
+            catName,
+            accName,
+            notes,
+            installmentTag,
+            formatFullDate(row.date),
+            formatShortDate(row.date),
+            row.date,
+            formatBRL(row.amount),
+            row.amount.toFixed(2),
+            row.amount.toFixed(2).replace('.', ','),
+          ].join(' '),
+        );
+        const matchesText = haystack.includes(normQuery);
+        const matchesNumeric =
+          numericQuery.length > 0 &&
+          /^\d+(\.\d+)?$/.test(numericQuery) &&
+          (row.amount.toFixed(2).includes(numericQuery) ||
+            String(row.amount).includes(numericQuery));
+
+        if (!matchesText && !matchesNumeric) {
           return false;
         }
       }
       return true;
     });
+
+    return matches.slice().sort((a, b) => {
+      const dateDiff =
+        sortOrder === 'desc'
+          ? b.date.localeCompare(a.date)
+          : a.date.localeCompare(b.date);
+      if (dateDiff !== 0) return dateDiff;
+      return a.description.localeCompare(b.description);
+    });
   }, [
     allRows,
+    allHistoryRows,
     priorUnpaidRows,
+    searchAllMonths,
     includesPriorInCurrentTab,
     filter,
     categoryFilter,
     accountFilter,
+    typeFilter,
     search,
+    sortOrder,
     state.categories,
+    state.accounts,
     referenceDate,
   ]);
+
+  const filteredTotals = useMemo(() => {
+    let incomes = 0;
+    let outflows = 0;
+    for (const r of filteredRows) {
+      if (r.kind === 'income') incomes = roundCents(incomes + r.amount);
+      else if (r.kind === 'expense' || r.kind === 'invoice_payment') {
+        outflows = roundCents(outflows + r.amount);
+      }
+    }
+    return { incomes, outflows };
+  }, [filteredRows]);
 
   const groupedByMonth = useMemo(() => {
     const groups: Array<{
@@ -275,7 +368,15 @@ export function ExpensesView({
   const combinedOverdueOutflows = roundCents(totals.overdueOutflows + priorSummary.overdueTotal);
   const combinedPendingCount = totals.pendingCount + priorSummary.count;
   const showMonthGroups =
-    isMultiMonth || includesPriorInCurrentTab || groupedByMonth.length > 1;
+    isMultiMonth || searchAllMonths || includesPriorInCurrentTab || groupedByMonth.length > 1;
+
+  function clearAllSearchFilters() {
+    setSearch('');
+    setSearchAllMonths(false);
+    setCategoryFilter('all');
+    setAccountFilter('all');
+    setTypeFilter('all');
+  }
 
   function activateRangeMode() {
     setRangeStartMonth(addMonthsToMonthKey(monthKey, -1));
@@ -290,7 +391,7 @@ export function ExpensesView({
   }
 
   function getStatusLabel(row: MonthLedgerRow): { text: string; className: string } {
-    const isPriorMonth = getMonthKeyFromDate(row.date) < activeStartMonth;
+    const isPriorMonth = !searchAllMonths && getMonthKeyFromDate(row.date) < activeStartMonth;
     if (row.paid) {
       return { text: 'Conciliado', className: 'text-emerald-600 dark:text-emerald-400 font-medium' };
     }
@@ -879,43 +980,70 @@ export function ExpensesView({
 
       {/* Filter & Search Toolbar + Ledger */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-4">
-          <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 dark:bg-slate-900/90 p-1 max-w-full">
-            {[
-              { id: 'all' as const, label: 'Todos' },
-              {
-                id: 'overdue' as const,
-                label:
-                  combinedOverdueCount > 0 ? `Vencidos (${combinedOverdueCount})` : 'Vencidos',
-              },
-              {
-                id: 'pending' as const,
-                label: combinedPendingCount > 0 ? `A Pagar (${combinedPendingCount})` : 'A Pagar',
-              },
-              { id: 'paid' as const, label: 'Conciliados' },
-              { id: 'income' as const, label: 'Receitas' },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  filter === item.id
-                    ? item.id === 'overdue'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : item.id === 'overdue' && combinedOverdueCount > 0
-                      ? 'text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+        <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-4">
+          {/* Row 1: Status Tabs + Sort Order Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 dark:bg-slate-900/90 p-1 max-w-full">
+              {[
+                { id: 'all' as const, label: 'Todos' },
+                {
+                  id: 'overdue' as const,
+                  label:
+                    combinedOverdueCount > 0 ? `Vencidos (${combinedOverdueCount})` : 'Vencidos',
+                },
+                {
+                  id: 'pending' as const,
+                  label: combinedPendingCount > 0 ? `A Pagar (${combinedPendingCount})` : 'A Pagar',
+                },
+                { id: 'paid' as const, label: 'Conciliados' },
+                { id: 'income' as const, label: 'Receitas' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    filter === item.id
+                      ? item.id === 'overdue'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : item.id === 'overdue' && combinedOverdueCount > 0
+                        ? 'text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSortOrder((curr) => (curr === 'desc' ? 'asc' : 'desc'))}
+              title={
+                sortOrder === 'desc'
+                  ? 'Ordenado do mais recente para o mais antigo (estilo extrato). Clique para inverter.'
+                  : 'Ordenado do mais antigo para o mais recente. Clique para inverter.'
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            >
+              {sortOrder === 'desc' ? (
+                <>
+                  <ArrowDownWideNarrow className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  Mais recentes
+                </>
+              ) : (
+                <>
+                  <ArrowUpNarrowWide className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  Mais antigos
+                </>
+              )}
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
+          {/* Row 2: Prominent Search Bar + Scope & Facet Filters */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative flex-1 min-w-[200px]">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
                 aria-hidden="true"
@@ -924,44 +1052,126 @@ export function ExpensesView({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar lançamento..."
-                aria-label="Buscar lançamento por descrição, observação ou categoria"
-                className="w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                placeholder="Filtrar lançamento por nome, valor (ex: 590), data, conta ou observação..."
+                aria-label="Filtrar lançamento por descrição, valor, data, conta, observação ou categoria"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-2 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Limpar busca"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              aria-label="Filtrar por categoria"
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
-            >
-              <option value="all">Todas categorias</option>
-              {state.categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSearchAllMonths((v) => !v)}
+                aria-pressed={searchAllMonths}
+                className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  searchAllMonths
+                    ? 'border-emerald-500/70 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-600'
+                }`}
+              >
+                {searchAllMonths ? 'Buscando em todos os meses' : 'Todos os meses'}
+              </button>
 
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              aria-label="Filtrar por conta corrente"
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
-            >
-              <option value="all">Todas contas</option>
-              {state.accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </select>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filtrar por categoria"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="all">Todas categorias</option>
+                {state.categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                aria-label="Filtrar por conta corrente"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="all">Todas contas</option>
+                {state.accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+                aria-label="Filtrar por tipo de lançamento"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="all">Todos tipos</option>
+                <option value="single">Único</option>
+                <option value="installment">Parcelado</option>
+                <option value="fixed">Recorrente</option>
+                <option value="invoice">Fatura de cartão</option>
+              </select>
+            </div>
           </div>
+
+          {/* Active Filter Result Summary */}
+          {hasActiveSearchFilters && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600 dark:text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  <strong className="font-mono tabular-nums text-slate-900 dark:text-white">
+                    {filteredRows.length}
+                  </strong>{' '}
+                  {filteredRows.length === 1 ? 'lançamento encontrado' : 'lançamentos encontrados'}
+                  {searchAllMonths ? ' em todo o histórico' : ` em ${periodLabel}`}
+                </span>
+                {filteredTotals.incomes > 0 && (
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    Entradas: +{formatBRL(filteredTotals.incomes)}
+                  </span>
+                )}
+                {filteredTotals.outflows > 0 && (
+                  <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                    Saídas: -{formatBRL(filteredTotals.outflows)}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                {!searchAllMonths && search.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchAllMonths(true)}
+                    className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                  >
+                    Buscar em todos os meses
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={clearAllSearchFilters}
+                  className="font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline whitespace-nowrap"
+                >
+                  Limpar filtros
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Prior-month pending bills context strip */}
-        {priorSummary.count > 0 && (filter === 'pending' || filter === 'overdue') && (
+        {!searchAllMonths && priorSummary.count > 0 && (filter === 'pending' || filter === 'overdue') && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 dark:border-amber-500/20 bg-amber-50/70 dark:bg-amber-500/8 px-4 sm:px-5 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-amber-950 dark:text-amber-200">
               <AlertTriangle
@@ -970,7 +1180,7 @@ export function ExpensesView({
               />
               {includePriorPending ? (
                 <span>
-                  Exibindo{' '}
+                  Incluindo{' '}
                   <strong>
                     {priorSummary.count}{' '}
                     {priorSummary.count === 1
@@ -978,7 +1188,7 @@ export function ExpensesView({
                       : 'contas pendentes de meses anteriores'}
                   </strong>{' '}
                   (<span className="font-mono tabular-nums">{formatBRL(priorSummary.total)}</span>)
-                  no topo para você quitar primeiro as atrasadas.
+                  nesta lista.
                 </span>
               ) : (
                 <span>
@@ -994,17 +1204,28 @@ export function ExpensesView({
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setIncludePriorPending((v) => !v)}
-              className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap shrink-0"
-            >
-              {includePriorPending ? 'Ocultar meses anteriores' : 'Mostrar meses anteriores'}
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {includePriorPending && sortOrder === 'desc' && (
+                <button
+                  type="button"
+                  onClick={() => setSortOrder('asc')}
+                  className="text-xs font-semibold text-amber-900 dark:text-amber-200 hover:underline whitespace-nowrap"
+                >
+                  Colocar atrasadas no topo
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIncludePriorPending((v) => !v)}
+                className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap"
+              >
+                {includePriorPending ? 'Ocultar meses anteriores' : 'Mostrar meses anteriores'}
+              </button>
+            </div>
           </div>
         )}
 
-        {priorSummary.count > 0 && filter === 'all' && (
+        {!searchAllMonths && priorSummary.count > 0 && filter === 'all' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200/80 dark:border-rose-500/20 bg-rose-50/60 dark:bg-rose-500/8 px-4 sm:px-5 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-rose-900 dark:text-rose-200">
               <AlertTriangle
@@ -1040,19 +1261,41 @@ export function ExpensesView({
         {filteredRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-              Nenhum lançamento encontrado em {periodLabel}
+              Nenhum lançamento encontrado em {searchAllMonths ? 'todo o histórico' : periodLabel}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Ajuste o intervalo, os filtros ou registre uma nova despesa ou receita.
+              {!searchAllMonths && search.trim()
+                ? 'Tente buscar em todos os meses, limpar os filtros ou ajustar o termo pesquisado.'
+                : 'Ajuste o intervalo, os filtros ou registre uma nova despesa ou receita.'}
             </p>
-            <button
-              type="button"
-              onClick={() => onOpenLaunch('account_expense')}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Novo Lançamento
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {!searchAllMonths && search.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setSearchAllMonths(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/60 bg-emerald-50 dark:bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors"
+                >
+                  Buscar em todos os meses
+                </button>
+              )}
+              {hasActiveSearchFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllSearchFilters}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  Limpar filtros
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenLaunch('account_expense')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Novo Lançamento
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -1060,7 +1303,7 @@ export function ExpensesView({
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80 md:hidden">
               {showMonthGroups
                 ? groupedByMonth.map((group) => {
-                    const isPriorGroup = group.monthKey < activeStartMonth;
+                    const isPriorGroup = !searchAllMonths && group.monthKey < activeStartMonth;
                     return (
                       <div key={group.monthKey}>
                         <div
@@ -1117,7 +1360,7 @@ export function ExpensesView({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
                   {showMonthGroups
                     ? groupedByMonth.map((group) => {
-                        const isPriorGroup = group.monthKey < activeStartMonth;
+                        const isPriorGroup = !searchAllMonths && group.monthKey < activeStartMonth;
                         return (
                           <Fragment key={group.monthKey}>
                             <tr

@@ -130,6 +130,12 @@ export function OverviewView({
       if (listFilter === 'income') return r.kind === 'income';
       return r.kind === 'expense' || r.kind === 'income' || r.kind === 'invoice_payment';
     })
+    .slice()
+    .sort((a, b) => {
+      const dateDiff = b.date.localeCompare(a.date);
+      if (dateDiff !== 0) return dateDiff;
+      return a.description.localeCompare(b.description);
+    })
     .slice(0, 6);
 
   const urgentAlerts = alerts.slice(0, 3);

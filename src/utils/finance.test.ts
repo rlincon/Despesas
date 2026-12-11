@@ -5,6 +5,7 @@ import {
   createCardPurchaseSeries,
   createTransactionSeries,
   getAccountBalances,
+  getAllLedgerRows,
   getCardInvoiceSummary,
   getCardMetrics,
   getCategoryBreakdown,
@@ -439,6 +440,12 @@ test('getPriorUnpaidLedgerRows surfaces unpaid expenses and invoices from prior 
   // When range starts in 2026-11, Nov items are not returned as "prior"
   const priorBeforeNov = getPriorUnpaidLedgerRows(state, '2026-11', '2026-12-10');
   assert.equal(priorBeforeNov.length, 0);
+
+  // Global search across all months returns newest-first (Dec before Nov)
+  const all = getAllLedgerRows(state, '2026-12-10');
+  assert.equal(all[0].id, 'tx-dec-copel');
+  assert.ok(all.some((r) => r.id === 'tx-nov-copel'));
+  assert.ok(all.some((r) => r.source === 'card_invoice' && r.invoiceMonth === '2026-11'));
 });
 
 

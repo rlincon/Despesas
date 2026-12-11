@@ -455,6 +455,36 @@ export function getPriorUnpaidLedgerRows(
 }
 
 /**
+ * Returns the unified ledger across every month that has transactions or card purchases,
+ * preserving zero double-counting of card invoices, sorted newest-first (bank statement order).
+ */
+export function getAllLedgerRows(
+  state: AppState,
+  referenceDate: string,
+): MonthLedgerRow[] {
+  const monthSet = new Set<string>();
+  for (const tx of state.transactions) {
+    const mk = getMonthKeyFromDate(tx.date);
+    if (/^\d{4}-\d{2}$/.test(mk)) monthSet.add(mk);
+  }
+  for (const purchase of state.cardPurchases) {
+    if (/^\d{4}-\d{2}$/.test(purchase.invoiceMonth)) monthSet.add(purchase.invoiceMonth);
+  }
+
+  const monthKeys = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  const combined: MonthLedgerRow[] = [];
+  for (const mk of monthKeys) {
+    combined.push(...getMonthLedgerRows(state, mk, referenceDate));
+  }
+
+  return combined.sort((a, b) => {
+    const dateDiff = b.date.localeCompare(a.date);
+    if (dateDiff !== 0) return dateDiff;
+    return a.description.localeCompare(b.description);
+  });
+}
+
+/**
  * Computes checking account balances up to the end of `monthKey`:
  * - realizedBalance: initialBalance + settled/paid movements up to end of `monthKey`
  * - projectedBalance: realizedBalance + all pending movements & unpaid card invoices linked to this account up to `monthKey`
