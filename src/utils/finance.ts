@@ -171,11 +171,15 @@ export function getCardInvoiceSummary(
     .sort((a, b) => a.purchaseDate.localeCompare(b.purchaseDate));
 
   const itemsTotal = roundCents(items.reduce((acc, item) => acc + item.amount, 0));
-  const matchingPaid = paidInvoices.filter(
-    (inv) => inv.cardId === card.id && inv.invoiceMonth === invoiceMonth,
-  );
+  const matchingPaid = paidInvoices
+    .filter((inv) => inv.cardId === card.id && inv.invoiceMonth === invoiceMonth)
+    .sort((a, b) => {
+      const dateDiff = b.paidAt.localeCompare(a.paidAt);
+      if (dateDiff !== 0) return dateDiff;
+      return b.id.localeCompare(a.id);
+    });
   const paidAmount = roundCents(matchingPaid.reduce((acc, inv) => acc + inv.amount, 0));
-  const paidRecord = matchingPaid[matchingPaid.length - 1];
+  const paidRecord = matchingPaid[0];
   const remainingTotal = Math.max(0, roundCents(itemsTotal - paidAmount));
 
   let status: InvoiceStatus = 'empty';
@@ -203,6 +207,7 @@ export function getCardInvoiceSummary(
     items,
     status,
     paidRecord,
+    paidRecords: matchingPaid,
     defaultAccountId: card.defaultAccountId,
   };
 }
@@ -311,6 +316,8 @@ export function getMonthLedgerRows(
       cardId: card.id,
       invoiceMonth: monthKey,
       invoiceItemCount: summary.items.length,
+      invoiceItemsTotal: summary.itemsTotal,
+      invoicePaidAmount: summary.paidAmount,
       invoiceStatus: summary.status,
     });
   }
@@ -442,6 +449,8 @@ export function getPriorUnpaidLedgerRows(
         cardId: card.id,
         invoiceMonth: invMonth,
         invoiceItemCount: summary.items.length,
+        invoiceItemsTotal: summary.itemsTotal,
+        invoicePaidAmount: summary.paidAmount,
         invoiceStatus: summary.status,
       });
     }
@@ -665,12 +674,16 @@ export function getDueDateAlerts(state: AppState, referenceDate: string): SmartA
         if (dismissed.has(id)) continue;
 
         const severity = delta < 0 ? 'overdue' : delta === 0 ? 'today' : 'soon';
-        const detail =
+        const baseDetail =
           delta < 0
             ? `Fatura vencida há ${Math.abs(delta)} ${Math.abs(delta) === 1 ? 'dia' : 'dias'} (${formatShortDate(summary.dueDate)})`
             : delta === 0
               ? 'Fatura vence hoje — evite encargos rotativos'
               : `Fatura vence em ${delta} ${delta === 1 ? 'dia' : 'dias'} (${formatShortDate(summary.dueDate)})`;
+        const detail =
+          summary.paidAmount > 0
+            ? `${baseDetail} · Saldo restante (${formatBRL(summary.paidAmount)} já pagos)`
+            : baseDetail;
 
         alerts.push({
           id,
@@ -1008,8 +1021,13 @@ export function getFutureCommitments(
     }
 
     const cardInstallmentsByCard = new Map<string, number>();
+    const cardTotalByCard = new Map<string, number>();
     for (const purchase of state.cardPurchases) {
       if (purchase.invoiceMonth !== mk) continue;
+      cardTotalByCard.set(
+        purchase.cardId,
+        roundCents((cardTotalByCard.get(purchase.cardId) ?? 0) + purchase.amount),
+      );
       if (purchase.recurrenceMode === 'installment' || purchase.recurrenceMode === 'fixed') {
         cardInstallmentsByCard.set(
           purchase.cardId,
@@ -1026,7 +1044,9 @@ export function getFutureCommitments(
 
     for (const [cardId, gross] of cardInstallmentsByCard.entries()) {
       const paid = paidByCard.get(cardId) ?? 0;
-      cardInstallments = roundCents(cardInstallments + Math.max(0, roundCents(gross - paid)));
+      const totalMonthPurchases = cardTotalByCard.get(cardId) ?? gross;
+      const remainingInvoice = Math.max(0, roundCents(totalMonthPurchases - paid));
+      cardInstallments = roundCents(cardInstallments + Math.min(gross, remainingInvoice));
     }
 
     result.push({

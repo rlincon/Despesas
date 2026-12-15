@@ -396,10 +396,18 @@ export function ExpensesView({
       return { text: 'Conciliado', className: 'text-emerald-600 dark:text-emerald-400 font-medium' };
     }
     if (row.source === 'card_invoice') {
+      const hasPartialPaid = Boolean(row.invoicePaidAmount && row.invoicePaidAmount > 0);
       if (row.invoiceStatus === 'overdue') {
+        const base = hasPartialPaid ? 'Parcial · Vencida' : 'Fatura vencida';
         return {
-          text: isPriorMonth ? 'Fatura vencida · Mês anterior' : 'Fatura vencida',
+          text: isPriorMonth ? `${base} · Mês anterior` : base,
           className: 'text-rose-600 dark:text-rose-400 font-medium',
+        };
+      }
+      if (hasPartialPaid) {
+        return {
+          text: isPriorMonth ? 'Parcialmente paga · Mês anterior' : 'Parcialmente paga',
+          className: 'text-emerald-700 dark:text-emerald-400 font-medium',
         };
       }
       if (row.invoiceStatus === 'closed') {
@@ -468,6 +476,14 @@ export function ExpensesView({
               {category?.name ?? 'Outros'}
               {account ? ` · ${account.name}` : ''}
             </p>
+            {row.source === 'card_invoice' &&
+              row.invoicePaidAmount !== undefined &&
+              row.invoicePaidAmount > 0 && (
+                <p className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                  Saldo restante · {formatBRL(row.invoicePaidAmount)} já pagos de{' '}
+                  {formatBRL(row.invoiceItemsTotal ?? row.amount + row.invoicePaidAmount)}
+                </p>
+              )}
             {row.transactionRef?.notes && (
               <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400/90 truncate">
                 {row.transactionRef.notes}
@@ -511,7 +527,9 @@ export function ExpensesView({
                 }}
                 className="rounded-md bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white transition-colors"
               >
-                Pagar fatura
+                {row.invoicePaidAmount && row.invoicePaidAmount > 0
+                  ? 'Pagar restante'
+                  : 'Pagar / Adiantar'}
               </button>
               <button
                 type="button"
@@ -611,6 +629,15 @@ export function ExpensesView({
                   {row.invoiceItemCount}{' '}
                   {row.invoiceItemCount === 1 ? 'compra no crédito' : 'compras no crédito'}
                 </span>
+                {row.invoicePaidAmount !== undefined && row.invoicePaidAmount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                      Saldo restante ({formatBRL(row.invoicePaidAmount)} já pagos de{' '}
+                      {formatBRL(row.invoiceItemsTotal ?? row.amount + row.invoicePaidAmount)})
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <button
                   type="button"
@@ -686,9 +713,11 @@ export function ExpensesView({
                   }
                 }}
                 aria-label={`Pagar ${row.description}`}
-                className="rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-xs font-medium text-white transition-colors"
+                className="rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-xs font-medium text-white transition-colors whitespace-nowrap"
               >
-                Pagar fatura
+                {row.invoicePaidAmount && row.invoicePaidAmount > 0
+                  ? 'Pagar restante'
+                  : 'Pagar / Adiantar'}
               </button>
             ) : isInvoice && row.cardId && row.invoiceMonth ? (
               <button
@@ -1534,7 +1563,7 @@ export function ExpensesView({
               <strong className="font-mono text-slate-900 dark:text-slate-200">
                 {formatBRL(confirmReopenRow.amount)}
               </strong>{' '}
-              será estornado e a fatura voltará a ficar em aberto.
+              será estornado da conta corrente e este valor voltará ao saldo em aberto da fatura.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1542,12 +1571,16 @@ export function ExpensesView({
                 onClick={() => setConfirmReopenRow(null)}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                Manter paga
+                Manter pago
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  onReopenInvoice(confirmReopenRow.cardId!, confirmReopenRow.invoiceMonth!);
+                  if (confirmReopenRow.source === 'transaction') {
+                    onDeleteTransaction(confirmReopenRow.id, false);
+                  } else {
+                    onReopenInvoice(confirmReopenRow.cardId!, confirmReopenRow.invoiceMonth!);
+                  }
                   setConfirmReopenRow(null);
                 }}
                 className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"

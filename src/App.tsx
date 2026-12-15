@@ -276,6 +276,7 @@ export default function App() {
             onEditPurchase={openEditPurchase}
             onOpenPayInvoice={setInvoiceToPay}
             onReopenInvoice={store.reopenCardInvoice}
+            onReverseInvoicePayment={store.reverseInvoicePayment}
             onDeletePurchase={store.deleteCardPurchase}
             onAddCard={store.addCard}
             onUpdateCard={store.updateCard}

@@ -570,7 +570,13 @@ export function OverviewView({
                           {isIncome ? 'Receita · ' : isOverdue ? 'Vencido em ' : 'Vence '}
                           {formatShortDate(row.date)}
                         </span>
-                        {row.paid ? ' · Conciliado' : ''}
+                        {row.paid
+                          ? ' · Conciliado'
+                          : row.source === 'card_invoice' &&
+                              row.invoicePaidAmount !== undefined &&
+                              row.invoicePaidAmount > 0
+                            ? ` · Saldo restante (${money(row.invoicePaidAmount)} já pagos)`
+                            : ''}
                       </p>
                     </div>
 
@@ -605,7 +611,9 @@ export function OverviewView({
                           }}
                           className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
                         >
-                          Pagar fatura
+                          {row.invoicePaidAmount && row.invoicePaidAmount > 0
+                            ? 'Pagar restante'
+                            : 'Pagar / Adiantar'}
                         </button>
                       ) : !isInvoice ? (
                         <>

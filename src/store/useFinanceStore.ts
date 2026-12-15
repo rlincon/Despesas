@@ -1032,7 +1032,13 @@ export function useFinanceStore() {
   );
 
   const payCardInvoice = useCallback(
-    async (cardId: string, invoiceMonth: string, accountId: string, paidAt: string) => {
+    async (
+      cardId: string,
+      invoiceMonth: string,
+      accountId: string,
+      paidAt: string,
+      customAmount?: number,
+    ) => {
       const card = state.cards.find((c) => c.id === cardId);
       if (!card) {
         throw new Error('Cartão não encontrado.');
@@ -1053,15 +1059,36 @@ export function useFinanceStore() {
         state.paidInvoices,
         referenceDate,
       );
-      const amount = roundCents(summary.total);
-      if (amount <= 0) {
+      const remaining = roundCents(summary.total);
+      if (remaining <= 0) {
         throw new Error('Esta fatura já está quitada (R$ 0,00 em aberto).');
       }
 
+      let amount = remaining;
+      if (customAmount !== undefined) {
+        const parsed = roundCents(customAmount);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          throw new Error('Informe um valor maior que R$ 0,00 para o pagamento.');
+        }
+        if (parsed > remaining) {
+          throw new Error(
+            'O valor informado ultrapassa o saldo em aberto da fatura.',
+          );
+        }
+        amount = parsed;
+      }
+
+      const isPartial = amount < remaining;
+      const isRemainingSettlement = !isPartial && summary.paidAmount > 0;
       const stamp = Date.now();
       const txId = `tx_inv_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
       const paidRecordId = `pi_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
-      const description = sanitizeString(`Fatura ${card.name}`, 140, 'Fatura de Cartão');
+      const rawDescription = isPartial
+        ? `Fatura ${card.name} (Parcial)`
+        : isRemainingSettlement
+          ? `Fatura ${card.name} (Restante)`
+          : `Fatura ${card.name}`;
+      const description = sanitizeString(rawDescription, 140, 'Fatura de Cartão');
 
       if (!isCloudMode || !user) {
         setState((prev) => ({
@@ -1202,6 +1229,39 @@ export function useFinanceStore() {
               () => {},
             );
           }
+        }
+        setSyncError(null);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [isCloudMode, user, state.paidInvoices],
+  );
+
+  const reverseInvoicePayment = useCallback(
+    async (paidInvoiceId: string) => {
+      const record = state.paidInvoices.find((p) => p.id === paidInvoiceId);
+      if (!record) return;
+
+      if (!isCloudMode || !user) {
+        setState((prev) => ({
+          ...prev,
+          paidInvoices: prev.paidInvoices.filter((p) => p.id !== paidInvoiceId),
+          transactions: record.transactionId
+            ? prev.transactions.filter((t) => t.id !== record.transactionId)
+            : prev.transactions,
+        }));
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/paidInvoices/${record.id}`;
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'paidInvoices', record.id));
+        if (record.transactionId) {
+          await deleteDoc(doc(db, 'users', uid, 'transactions', record.transactionId)).catch(
+            () => {},
+          );
         }
         setSyncError(null);
       } catch (error) {
@@ -1804,6 +1864,7 @@ export function useFinanceStore() {
     deleteCardPurchase,
     payCardInvoice,
     reopenCardInvoice,
+    reverseInvoicePayment,
     addAccount,
     updateAccount,
     deleteAccount,

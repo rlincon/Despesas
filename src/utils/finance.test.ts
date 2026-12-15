@@ -448,4 +448,162 @@ test('getPriorUnpaidLedgerRows surfaces unpaid expenses and invoices from prior 
   assert.ok(all.some((r) => r.source === 'card_invoice' && r.invoiceMonth === '2026-11'));
 });
 
+test('partial and advance card invoice payments carry forward only the remaining balance with zero double counting', () => {
+  const state = makeBaseState();
+  state.accounts[0].initialBalance = 3000;
+
+  // R$ 1.000,00 in purchases on Nubank due in 2027-01 (dueDate 2027-01-05)
+  state.cardPurchases.push(
+    {
+      id: 'cp-a',
+      cardId: nubankCard.id,
+      description: 'Supermercado',
+      amount: 400,
+      totalPurchaseAmount: 400,
+      purchaseDate: '2026-12-05',
+      invoiceMonth: '2027-01',
+      categoryId: 'cat-alimentacao',
+      recurrenceMode: 'single',
+    },
+    {
+      id: 'cp-b',
+      cardId: nubankCard.id,
+      description: 'Curso',
+      amount: 600,
+      totalPurchaseAmount: 600,
+      purchaseDate: '2026-12-08',
+      invoiceMonth: '2027-01',
+      categoryId: 'cat-educacao',
+      recurrenceMode: 'installment',
+      installmentNumber: 1,
+      installmentTotal: 1,
+    },
+  );
+
+  // User makes a partial advance payment of R$ 350,00 on 2026-12-14 (before closing & due date)
+  state.transactions.push({
+    id: 'tx-partial-1',
+    kind: 'invoice_payment',
+    description: 'Fatura Nubank Ultravioleta (Parcial)',
+    amount: 350,
+    date: '2026-12-14',
+    categoryId: 'cat-fatura',
+    accountId: 'acc-itau',
+    paid: true,
+    paidAt: '2026-12-14',
+    recurrenceMode: 'single',
+    linkedCardId: nubankCard.id,
+    linkedInvoiceMonth: '2027-01',
+  });
+  state.paidInvoices.push({
+    id: 'pi-partial-1',
+    cardId: nubankCard.id,
+    invoiceMonth: '2027-01',
+    amount: 350,
+    paidAt: '2026-12-14',
+    accountId: 'acc-itau',
+    transactionId: 'tx-partial-1',
+  });
+
+  // 1. Invoice summary shows ONLY R$ 650,00 remaining (1000 - 350), status still open
+  const janSummary = getCardInvoiceSummary(
+    nubankCard,
+    '2027-01',
+    state.cardPurchases,
+    state.paidInvoices,
+    '2026-12-14',
+  );
+  assert.equal(janSummary.itemsTotal, 1000);
+  assert.equal(janSummary.paidAmount, 350);
+  assert.equal(janSummary.total, 650);
+  assert.equal(janSummary.status, 'open');
+  assert.equal(janSummary.paidRecords.length, 1);
+
+  // 2. Credit card limit immediately freed by R$ 350,00 (used = 650, available = 4350)
+  const metricsAfterPartial = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsAfterPartial.usedLimit, 650);
+  assert.equal(metricsAfterPartial.availableLimit, 4350);
+
+  // 3. December ledger shows the R$ 350,00 paid debit; January ledger carries ONLY R$ 650,00 remaining
+  const decLedger = getMonthLedgerRows(state, '2026-12', '2026-12-14');
+  assert.equal(decLedger.length, 1);
+  assert.equal(decLedger[0].id, 'tx-partial-1');
+  assert.equal(decLedger[0].amount, 350);
+  assert.equal(decLedger[0].paid, true);
+
+  const janLedger = getMonthLedgerRows(state, '2027-01', '2026-12-14');
+  assert.equal(janLedger.length, 1);
+  assert.equal(janLedger[0].source, 'card_invoice');
+  assert.equal(janLedger[0].amount, 650);
+  assert.equal(janLedger[0].invoiceItemsTotal, 1000);
+  assert.equal(janLedger[0].invoicePaidAmount, 350);
+  assert.equal(janLedger[0].paid, false);
+
+  // 4. Checking account balances: Dec realized = 2650; Jan projected = 3000 - 350 - 650 = 2000
+  const accDec = getAccountBalances(state.accounts[0], state, '2026-12', '2026-12-14');
+  assert.equal(accDec.realizedBalance, 2650);
+  assert.equal(accDec.projectedBalance, 2650);
+
+  const accJan = getAccountBalances(state.accounts[0], state, '2027-01', '2026-12-14');
+  assert.equal(accJan.realizedBalance, 2650);
+  assert.equal(accJan.pendingOutflows, 650);
+  assert.equal(accJan.projectedBalance, 2000);
+
+  // 5. Due date alerts near 2027-01-05 report ONLY the remaining R$ 650,00
+  const alerts = getDueDateAlerts(state, '2027-01-02');
+  const invAlert = alerts.find((a) => a.actionType === 'pay_invoice' && a.targetId === nubankCard.id);
+  assert.ok(invAlert);
+  assert.equal(invAlert.amount, 650);
+  assert.ok(invAlert.detail.includes('Saldo restante'));
+
+  // 6. Second payment of R$ 650,00 on 2027-01-05 settles the invoice completely
+  state.transactions.push({
+    id: 'tx-partial-2',
+    kind: 'invoice_payment',
+    description: 'Fatura Nubank Ultravioleta (Restante)',
+    amount: 650,
+    date: '2027-01-05',
+    categoryId: 'cat-fatura',
+    accountId: 'acc-itau',
+    paid: true,
+    paidAt: '2027-01-05',
+    recurrenceMode: 'single',
+    linkedCardId: nubankCard.id,
+    linkedInvoiceMonth: '2027-01',
+  });
+  state.paidInvoices.push({
+    id: 'pi-partial-2',
+    cardId: nubankCard.id,
+    invoiceMonth: '2027-01',
+    amount: 650,
+    paidAt: '2027-01-05',
+    accountId: 'acc-itau',
+    transactionId: 'tx-partial-2',
+  });
+
+  const janSettled = getCardInvoiceSummary(
+    nubankCard,
+    '2027-01',
+    state.cardPurchases,
+    state.paidInvoices,
+    '2027-01-05',
+  );
+  assert.equal(janSettled.total, 0);
+  assert.equal(janSettled.paidAmount, 1000);
+  assert.equal(janSettled.status, 'paid');
+  assert.equal(janSettled.paidRecords.length, 2);
+
+  // Jan ledger now has only the settled R$ 650,00 transaction (no pending auto-invoice)
+  const janLedgerSettled = getMonthLedgerRows(state, '2027-01', '2027-01-05');
+  assert.equal(janLedgerSettled.length, 1);
+  assert.equal(janLedgerSettled[0].id, 'tx-partial-2');
+  assert.equal(janLedgerSettled[0].amount, 650);
+  assert.equal(janLedgerSettled[0].paid, true);
+
+  const metricsFinal = getCardMetrics(nubankCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(metricsFinal.usedLimit, 0);
+  assert.equal(metricsFinal.availableLimit, 5000);
+});
+
+
 

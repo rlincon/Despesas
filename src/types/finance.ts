@@ -108,6 +108,7 @@ export interface CardInvoiceSummary {
   items: CardPurchase[];
   status: InvoiceStatus;
   paidRecord?: PaidInvoice;
+  paidRecords: PaidInvoice[]; // all partial/full payments made toward this invoice (newest first)
   defaultAccountId: string;
 }
 
@@ -147,6 +148,8 @@ export interface MonthLedgerRow {
   cardId?: string;
   invoiceMonth?: string;
   invoiceItemCount?: number;
+  invoiceItemsTotal?: number;
+  invoicePaidAmount?: number;
   invoiceStatus?: InvoiceStatus;
   transactionRef?: Transaction;
 }
