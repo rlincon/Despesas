@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Banknote,
   CheckCircle2,
   CreditCard as CreditCardIcon,
   Pencil,
@@ -28,6 +29,7 @@ interface CardsViewProps {
   onOpenNewPurchase: (cardId: string) => void;
   onEditPurchase: (purchase: CardPurchase) => void;
   onOpenPayInvoice: (invoice: CardInvoiceSummary) => void;
+  onOpenAmortizeCard: (card: CreditCard) => void;
   onReopenInvoice: (cardId: string, invoiceMonth: string) => void;
   onReverseInvoicePayment: (paidInvoiceId: string) => void;
   onDeletePurchase: (purchaseId: string, deleteSeries: boolean) => void;
@@ -45,6 +47,7 @@ export function CardsView({
   onOpenNewPurchase,
   onEditPurchase,
   onOpenPayInvoice,
+  onOpenAmortizeCard,
   onReopenInvoice,
   onReverseInvoicePayment,
   onDeletePurchase,
@@ -244,7 +247,7 @@ export function CardsView({
                   </div>
                 </div>
 
-                {/* Actions */}
+                {/* Actions directly on the card */}
                 <div className="flex flex-wrap sm:flex-col items-stretch gap-2 shrink-0">
                   <button
                     type="button"
@@ -253,6 +256,14 @@ export function CardsView({
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     Nova Compra
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAmortizeCard(activeCard)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-600/60 dark:border-emerald-500/50 bg-emerald-50/90 dark:bg-emerald-500/12 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
+                  >
+                    <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+                    Pagamento Parcial
                   </button>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -319,6 +330,11 @@ export function CardsView({
                   >
                     {formatBRL(activeMetrics.availableLimit)}
                   </p>
+                  {activeMetrics.prepaidCredit > 0 && (
+                    <p className="mt-0.5 font-mono text-[10px] tabular-nums text-emerald-700 dark:text-emerald-400">
+                      +{formatBRL(activeMetrics.prepaidCredit)} adiantado
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -451,13 +467,18 @@ export function CardsView({
                         </div>
                       </div>
                     )}
+                    {activeInvoice.prepaidCredit > 0 && (
+                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                        Crédito antecipado disponível nesta fatura: {formatBRL(activeInvoice.prepaidCredit)} (abate novas compras automaticamente)
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800/80 pt-4">
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
-                  Você pode pagar o total ou adiantar qualquer valor parcial antes do vencimento — apenas o saldo restante fica para pagar.
+                  Você pode pagar o total ou amortizar qualquer valor parcial antes do vencimento para liberar limite na hora.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -473,13 +494,21 @@ export function CardsView({
                         : 'Estornar Pagamento'}
                     </button>
                   )}
-                  {activeInvoice.total > 0 && (
+                  {activeInvoice.total > 0 ? (
                     <button
                       type="button"
                       onClick={() => onOpenPayInvoice(activeInvoice)}
                       className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
                     >
                       {activeInvoice.paidAmount > 0 ? 'Pagar Restante' : 'Pagar / Adiantar'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAmortizeCard(activeCard)}
+                      className="rounded-lg border border-emerald-600/60 dark:border-emerald-500/50 bg-emerald-50/90 dark:bg-emerald-500/12 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
+                    >
+                      {activeMetrics.usedLimit > 0 ? 'Amortizar Cartão' : 'Adiantar Crédito'}
                     </button>
                   )}
                 </div>

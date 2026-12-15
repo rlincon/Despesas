@@ -54,8 +54,9 @@ import {
   createTransactionSeries,
   getCardInvoiceSummary,
   INVOICE_CATEGORY_ID,
+  planCardAmortization,
 } from '../utils/finance';
-import { getTodayISO, roundCents } from '../utils/format';
+import { formatBRL, formatMonthShort, getTodayISO, roundCents } from '../utils/format';
 
 const LOCAL_STORAGE_KEY = 'clarafluxo_state_v2';
 const LOCAL_MODE_KEY = 'clarafluxo_local_mode';
@@ -867,8 +868,10 @@ export function useFinanceStore() {
           batch.delete(doc(db, 'users', uid, 'transactions', tx.id));
         }
         if (target.kind === 'invoice_payment') {
-          const linked = state.paidInvoices.find((p) => p.transactionId === transactionId);
-          if (linked) {
+          const linkedRecords = state.paidInvoices.filter(
+            (p) => p.transactionId === transactionId,
+          );
+          for (const linked of linkedRecords) {
             batch.delete(doc(db, 'users', uid, 'paidInvoices', linked.id));
           }
         }
@@ -1031,13 +1034,13 @@ export function useFinanceStore() {
     [isCloudMode, user, state.cardPurchases],
   );
 
-  const payCardInvoice = useCallback(
+  const amortizeCard = useCallback(
     async (
       cardId: string,
-      invoiceMonth: string,
+      amount: number,
       accountId: string,
       paidAt: string,
-      customAmount?: number,
+      targetInvoiceMonth?: string,
     ) => {
       const card = state.cards.find((c) => c.id === cardId);
       if (!card) {
@@ -1047,48 +1050,71 @@ export function useFinanceStore() {
       const resolvedAccount =
         state.accounts.find((a) => a.id === accountId) ?? state.accounts[0];
       if (!resolvedAccount) {
-        throw new Error('Cadastre ao menos uma conta corrente antes de pagar a fatura.');
+        throw new Error('Cadastre ao menos uma conta corrente antes de pagar o cartão.');
       }
       const resolvedAccountId = resolvedAccount.id;
       const safePaidAt = /^\d{4}-\d{2}-\d{2}$/.test(paidAt) ? paidAt : referenceDate;
 
-      const summary = getCardInvoiceSummary(
+      const cleanAmount = roundCents(amount);
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+        throw new Error('Informe um valor maior que R$ 0,00 para o pagamento.');
+      }
+
+      const steps = planCardAmortization(
         card,
-        invoiceMonth,
+        cleanAmount,
+        safePaidAt,
+        state.cardPurchases,
+        state.paidInvoices,
+        referenceDate,
+        targetInvoiceMonth,
+      );
+      if (steps.length === 0) {
+        throw new Error('Não foi possível aplicar este pagamento ao cartão.');
+      }
+
+      const firstStep = steps[0];
+      const firstSummary = getCardInvoiceSummary(
+        card,
+        firstStep.invoiceMonth,
         state.cardPurchases,
         state.paidInvoices,
         referenceDate,
       );
-      const remaining = roundCents(summary.total);
-      if (remaining <= 0) {
-        throw new Error('Esta fatura já está quitada (R$ 0,00 em aberto).');
-      }
 
-      let amount = remaining;
-      if (customAmount !== undefined) {
-        const parsed = roundCents(customAmount);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          throw new Error('Informe um valor maior que R$ 0,00 para o pagamento.');
-        }
-        if (parsed > remaining) {
-          throw new Error(
-            'O valor informado ultrapassa o saldo em aberto da fatura.',
-          );
-        }
-        amount = parsed;
+      let rawDescription = `Fatura ${card.name}`;
+      if (steps.length > 1) {
+        rawDescription = `Amortização ${card.name}`;
+      } else if (firstStep.isPrepaidCredit) {
+        rawDescription = `Crédito antecipado ${card.name}`;
+      } else if (firstStep.newRemaining > 0) {
+        rawDescription = `Pag. parcial ${card.name}`;
+      } else if (firstSummary.paidAmount > 0) {
+        rawDescription = `Fatura ${card.name} (Restante)`;
       }
+      const description = sanitizeString(rawDescription, 140, 'Pagamento de Cartão');
 
-      const isPartial = amount < remaining;
-      const isRemainingSettlement = !isPartial && summary.paidAmount > 0;
+      const rawNotes =
+        steps.length > 1
+          ? `Amortizado em ${steps
+              .map((s) => `${formatMonthShort(s.invoiceMonth)} (${formatBRL(s.appliedAmount)})`)
+              .join(', ')}`
+          : firstStep.isPrepaidCredit
+            ? `Crédito antecipado para ${formatMonthShort(firstStep.invoiceMonth)}`
+            : undefined;
+      const notes = rawNotes ? sanitizeString(rawNotes, 300) : undefined;
+
       const stamp = Date.now();
-      const txId = `tx_inv_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
-      const paidRecordId = `pi_${cardId}_${invoiceMonth.replace('-', '_')}_${stamp}`;
-      const rawDescription = isPartial
-        ? `Fatura ${card.name} (Parcial)`
-        : isRemainingSettlement
-          ? `Fatura ${card.name} (Restante)`
-          : `Fatura ${card.name}`;
-      const description = sanitizeString(rawDescription, 140, 'Fatura de Cartão');
+      const txId = `tx_inv_${cardId}_${firstStep.invoiceMonth.replace('-', '_')}_${stamp}`;
+      const paidRecords: PaidInvoice[] = steps.map((step, idx) => ({
+        id: `pi_${cardId}_${step.invoiceMonth.replace('-', '_')}_${stamp}_${idx}`,
+        cardId,
+        invoiceMonth: step.invoiceMonth,
+        amount: step.appliedAmount,
+        paidAt: safePaidAt,
+        accountId: resolvedAccountId,
+        transactionId: txId,
+      }));
 
       if (!isCloudMode || !user) {
         setState((prev) => ({
@@ -1099,7 +1125,7 @@ export function useFinanceStore() {
               id: txId,
               kind: 'invoice_payment',
               description,
-              amount,
+              amount: cleanAmount,
               date: safePaidAt,
               categoryId: INVOICE_CATEGORY_ID,
               accountId: resolvedAccountId,
@@ -1107,50 +1133,42 @@ export function useFinanceStore() {
               paidAt: safePaidAt,
               recurrenceMode: 'single',
               linkedCardId: cardId,
-              linkedInvoiceMonth: invoiceMonth,
+              linkedInvoiceMonth: firstStep.invoiceMonth,
+              notes,
             },
           ],
-          paidInvoices: [
-            ...prev.paidInvoices,
-            {
-              id: paidRecordId,
-              cardId,
-              invoiceMonth,
-              amount,
-              paidAt: safePaidAt,
-              accountId: resolvedAccountId,
-              transactionId: txId,
-            },
-          ],
+          paidInvoices: [...prev.paidInvoices, ...paidRecords],
         }));
         return;
       }
 
       const uid = user.uid;
       const txPath = `users/${uid}/transactions/${txId}`;
-      const paidPath = `users/${uid}/paidInvoices/${paidRecordId}`;
       const txRef = doc(db, 'users', uid, 'transactions', txId);
-      const paidRef = doc(db, 'users', uid, 'paidInvoices', paidRecordId);
 
       // Step 1: Persist the checking-account debit transaction first so it exists in Firestore
       // before paidInvoices validates exists(.../transactions/{txId}).
       try {
-        await setDoc(txRef, {
-          ownerId: uid,
-          kind: 'invoice_payment',
-          description,
-          amount,
-          date: safePaidAt,
-          categoryId: INVOICE_CATEGORY_ID,
-          accountId: resolvedAccountId,
-          paid: true,
-          paidAt: safePaidAt,
-          recurrenceMode: 'single',
-          linkedCardId: cardId,
-          linkedInvoiceMonth: invoiceMonth,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await setDoc(
+          txRef,
+          stripUndefined({
+            ownerId: uid,
+            kind: 'invoice_payment',
+            description,
+            amount: cleanAmount,
+            date: safePaidAt,
+            categoryId: INVOICE_CATEGORY_ID,
+            accountId: resolvedAccountId,
+            paid: true,
+            paidAt: safePaidAt,
+            recurrenceMode: 'single',
+            linkedCardId: cardId,
+            linkedInvoiceMonth: firstStep.invoiceMonth,
+            notes,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+        );
       } catch (error) {
         setSyncError(
           'Não foi possível debitar o pagamento na conta corrente. Verifique sua conta selecionada e tente novamente.',
@@ -1158,35 +1176,45 @@ export function useFinanceStore() {
         handleFirestoreError(error, OperationType.CREATE, txPath);
       }
 
-      // Step 2: Persist the paidInvoice record referencing the already-committed transaction.
-      // Retry once after a short delay in case of transient server replication lag.
-      const paidPayload = {
-        ownerId: uid,
-        cardId,
-        invoiceMonth,
-        amount,
-        paidAt: safePaidAt,
-        accountId: resolvedAccountId,
-        transactionId: txId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
+      // Step 2: Persist each allocated paidInvoice record referencing the committed transaction.
+      const createdPaidRefs: Array<ReturnType<typeof doc>> = [];
       try {
-        try {
-          await setDoc(paidRef, paidPayload);
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 350));
-          await setDoc(paidRef, paidPayload);
+        for (const rec of paidRecords) {
+          const paidRef = doc(db, 'users', uid, 'paidInvoices', rec.id);
+          const paidPayload = {
+            ownerId: uid,
+            cardId: rec.cardId,
+            invoiceMonth: rec.invoiceMonth,
+            amount: rec.amount,
+            paidAt: rec.paidAt,
+            accountId: rec.accountId,
+            transactionId: rec.transactionId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          try {
+            await setDoc(paidRef, paidPayload);
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            await setDoc(paidRef, paidPayload);
+          }
+          createdPaidRefs.push(paidRef);
         }
         setSyncError(null);
       } catch (error) {
-        // Roll back Step 1 so we never leave an orphan debit without a paidInvoice record.
+        // Roll back created paidInvoice records and Step 1 transaction so no orphans remain.
+        for (const ref of createdPaidRefs) {
+          await deleteDoc(ref).catch(() => {});
+        }
         await deleteDoc(txRef).catch(() => {});
         setSyncError(
-          'Não foi possível confirmar a baixa da fatura no servidor. Tente novamente.',
+          'Não foi possível confirmar a amortização no cartão no servidor. Tente novamente.',
         );
-        handleFirestoreError(error, OperationType.CREATE, paidPath);
+        handleFirestoreError(
+          error,
+          OperationType.CREATE,
+          `users/${uid}/paidInvoices/${paidRecords[0].id}`,
+        );
       }
     },
     [
@@ -1200,15 +1228,48 @@ export function useFinanceStore() {
     ],
   );
 
+  const payCardInvoice = useCallback(
+    async (
+      cardId: string,
+      invoiceMonth: string,
+      accountId: string,
+      paidAt: string,
+      customAmount?: number,
+    ) => {
+      const card = state.cards.find((c) => c.id === cardId);
+      if (!card) {
+        throw new Error('Cartão não encontrado.');
+      }
+      const summary = getCardInvoiceSummary(
+        card,
+        invoiceMonth,
+        state.cardPurchases,
+        state.paidInvoices,
+        referenceDate,
+      );
+      const amountToPay = customAmount !== undefined ? roundCents(customAmount) : roundCents(summary.total);
+      if (!Number.isFinite(amountToPay) || amountToPay <= 0) {
+        throw new Error('Informe um valor maior que R$ 0,00 para o pagamento.');
+      }
+      await amortizeCard(cardId, amountToPay, accountId, paidAt, invoiceMonth);
+    },
+    [amortizeCard, state.cards, state.cardPurchases, state.paidInvoices, referenceDate],
+  );
+
   const reopenCardInvoice = useCallback(
     async (cardId: string, invoiceMonth: string) => {
-      const records = state.paidInvoices.filter(
+      const directRecords = state.paidInvoices.filter(
         (p) => p.cardId === cardId && p.invoiceMonth === invoiceMonth,
       );
-      if (records.length === 0) return;
+      if (directRecords.length === 0) return;
 
-      const recordIds = new Set(records.map((r) => r.id));
-      const txIds = new Set(records.map((r) => r.transactionId).filter(Boolean));
+      const txIds = new Set(directRecords.map((r) => r.transactionId).filter(Boolean));
+      const allLinkedRecords = state.paidInvoices.filter(
+        (p) =>
+          (p.cardId === cardId && p.invoiceMonth === invoiceMonth) ||
+          (p.transactionId && txIds.has(p.transactionId)),
+      );
+      const recordIds = new Set(allLinkedRecords.map((r) => r.id));
 
       if (!isCloudMode || !user) {
         setState((prev) => ({
@@ -1220,15 +1281,13 @@ export function useFinanceStore() {
       }
 
       const uid = user.uid;
-      const path = `users/${uid}/paidInvoices/${records[0].id}`;
+      const path = `users/${uid}/paidInvoices/${allLinkedRecords[0].id}`;
       try {
-        for (const record of records) {
+        for (const record of allLinkedRecords) {
           await deleteDoc(doc(db, 'users', uid, 'paidInvoices', record.id));
-          if (record.transactionId) {
-            await deleteDoc(doc(db, 'users', uid, 'transactions', record.transactionId)).catch(
-              () => {},
-            );
-          }
+        }
+        for (const txId of txIds) {
+          await deleteDoc(doc(db, 'users', uid, 'transactions', txId)).catch(() => {});
         }
         setSyncError(null);
       } catch (error) {
@@ -1243,10 +1302,15 @@ export function useFinanceStore() {
       const record = state.paidInvoices.find((p) => p.id === paidInvoiceId);
       if (!record) return;
 
+      const linkedRecords = record.transactionId
+        ? state.paidInvoices.filter((p) => p.transactionId === record.transactionId)
+        : [record];
+      const linkedIds = new Set(linkedRecords.map((r) => r.id));
+
       if (!isCloudMode || !user) {
         setState((prev) => ({
           ...prev,
-          paidInvoices: prev.paidInvoices.filter((p) => p.id !== paidInvoiceId),
+          paidInvoices: prev.paidInvoices.filter((p) => !linkedIds.has(p.id)),
           transactions: record.transactionId
             ? prev.transactions.filter((t) => t.id !== record.transactionId)
             : prev.transactions,
@@ -1257,7 +1321,9 @@ export function useFinanceStore() {
       const uid = user.uid;
       const path = `users/${uid}/paidInvoices/${record.id}`;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'paidInvoices', record.id));
+        for (const rec of linkedRecords) {
+          await deleteDoc(doc(db, 'users', uid, 'paidInvoices', rec.id));
+        }
         if (record.transactionId) {
           await deleteDoc(doc(db, 'users', uid, 'transactions', record.transactionId)).catch(
             () => {},
@@ -1862,6 +1928,7 @@ export function useFinanceStore() {
     addCardPurchase,
     updateCardPurchase,
     deleteCardPurchase,
+    amortizeCard,
     payCardInvoice,
     reopenCardInvoice,
     reverseInvoicePayment,

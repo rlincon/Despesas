@@ -7,7 +7,7 @@ import { ExpensesView } from './components/ExpensesView';
 import { HellenicBackdrop } from './components/HellenicBackdrop';
 import { Layout } from './components/Layout';
 import { OverviewView } from './components/OverviewView';
-import { PayInvoiceModal } from './components/PayInvoiceModal';
+import { PayInvoiceModal, type PayCardTarget } from './components/PayInvoiceModal';
 import { ReportsView } from './components/ReportsView';
 import { SignInScreen } from './components/SignInScreen';
 import { TransactionModal, type LaunchMode } from './components/TransactionModal';
@@ -16,6 +16,7 @@ import { useFinanceStore } from './store/useFinanceStore';
 import type {
   CardInvoiceSummary,
   CardPurchase,
+  CreditCard,
   NavTab,
   SmartAlert,
   Transaction,
@@ -44,7 +45,15 @@ export default function App() {
   const [launchCardId, setLaunchCardId] = useState<string | undefined>(undefined);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [editingPurchase, setEditingPurchase] = useState<CardPurchase | null>(null);
-  const [invoiceToPay, setInvoiceToPay] = useState<CardInvoiceSummary | null>(null);
+  const [payCardTarget, setPayCardTarget] = useState<PayCardTarget | null>(null);
+
+  function openPayInvoice(invoice: CardInvoiceSummary) {
+    setPayCardTarget({ mode: 'invoice', invoice });
+  }
+
+  function openAmortizeCard(card: CreditCard) {
+    setPayCardTarget({ mode: 'amortize', card, defaultInvoiceMonth: monthKey });
+  }
 
   const effectiveSelectedCardId = useMemo(() => {
     if (selectedCardId && state.cards.some((c) => c.id === selectedCardId)) {
@@ -105,7 +114,7 @@ export default function App() {
           state.paidInvoices,
           referenceDate,
         );
-        setInvoiceToPay(inv);
+        setPayCardTarget({ mode: 'invoice', invoice: inv });
       }
     } else if (alert.actionType === 'view_account') {
       setActiveTab('accounts');
@@ -242,7 +251,7 @@ export default function App() {
             onEditTransaction={openEditTransaction}
             onDeleteTransaction={store.deleteTransaction}
             onPayTransaction={store.toggleTransactionPaid}
-            onOpenPayInvoice={setInvoiceToPay}
+            onOpenPayInvoice={openPayInvoice}
             onDismissAlert={store.dismissAlert}
           />
         )}
@@ -256,7 +265,7 @@ export default function App() {
             onEditTransaction={openEditTransaction}
             onTogglePaid={store.toggleTransactionPaid}
             onDeleteTransaction={store.deleteTransaction}
-            onOpenPayInvoice={setInvoiceToPay}
+            onOpenPayInvoice={openPayInvoice}
             onReopenInvoice={store.reopenCardInvoice}
             onGoToCard={(cardId) => {
               setSelectedCardId(cardId);
@@ -274,7 +283,8 @@ export default function App() {
             onSelectCard={setSelectedCardId}
             onOpenNewPurchase={(cardId) => openLaunchModal('card_purchase', cardId)}
             onEditPurchase={openEditPurchase}
-            onOpenPayInvoice={setInvoiceToPay}
+            onOpenPayInvoice={openPayInvoice}
+            onOpenAmortizeCard={openAmortizeCard}
             onReopenInvoice={store.reopenCardInvoice}
             onReverseInvoicePayment={store.reverseInvoicePayment}
             onDeletePurchase={store.deleteCardPurchase}
@@ -343,11 +353,11 @@ export default function App() {
       />
 
       <PayInvoiceModal
-        invoice={invoiceToPay}
+        target={payCardTarget}
         state={state}
         referenceDate={referenceDate}
-        onClose={() => setInvoiceToPay(null)}
-        onConfirmPay={store.payCardInvoice}
+        onClose={() => setPayCardTarget(null)}
+        onConfirmAmortize={store.amortizeCard}
       />
     </>
   );

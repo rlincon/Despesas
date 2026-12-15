@@ -105,6 +105,7 @@ export interface CardInvoiceSummary {
   total: number; // remaining unpaid amount due on this invoice (0 when fully paid)
   itemsTotal: number; // gross sum of card purchases in this billing cycle
   paidAmount: number; // total amount already settled for this billing cycle
+  prepaidCredit: number; // amount paid in excess of current itemsTotal (credit for upcoming purchases)
   items: CardPurchase[];
   status: InvoiceStatus;
   paidRecord?: PaidInvoice;
@@ -112,10 +113,19 @@ export interface CardInvoiceSummary {
   defaultAccountId: string;
 }
 
+export interface CardAmortizationStep {
+  invoiceMonth: string;
+  previousRemaining: number;
+  appliedAmount: number;
+  newRemaining: number;
+  isPrepaidCredit: boolean;
+}
+
 export interface CardMetrics {
   cardId: string;
   limit: number;
   usedLimit: number;
+  prepaidCredit: number;
   availableLimit: number;
   utilizationPercent: number;
 }

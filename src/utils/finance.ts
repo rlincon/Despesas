@@ -2,6 +2,7 @@ import type {
   AccountBalances,
   AppState,
   BankAccount,
+  CardAmortizationStep,
   CardInvoiceSummary,
   CardMetrics,
   CardPurchase,
@@ -181,6 +182,7 @@ export function getCardInvoiceSummary(
   const paidAmount = roundCents(matchingPaid.reduce((acc, inv) => acc + inv.amount, 0));
   const paidRecord = matchingPaid[0];
   const remainingTotal = Math.max(0, roundCents(itemsTotal - paidAmount));
+  const prepaidCredit = Math.max(0, roundCents(paidAmount - itemsTotal));
 
   let status: InvoiceStatus = 'empty';
   if (remainingTotal > 0) {
@@ -204,6 +206,7 @@ export function getCardInvoiceSummary(
     total: remainingTotal,
     itemsTotal,
     paidAmount,
+    prepaidCredit,
     items,
     status,
     paidRecord,
@@ -235,13 +238,22 @@ export function getCardMetrics(
     );
   }
 
+  const allMonths = new Set<string>([...purchasesByMonth.keys(), ...paidByMonth.keys()]);
   let usedLimit = 0;
-  for (const [month, monthPurchases] of purchasesByMonth.entries()) {
+  let prepaidCredit = 0;
+
+  for (const month of allMonths) {
+    const monthPurchases = purchasesByMonth.get(month) ?? 0;
     const monthPaid = paidByMonth.get(month) ?? 0;
-    usedLimit = roundCents(usedLimit + Math.max(0, roundCents(monthPurchases - monthPaid)));
+    const net = roundCents(monthPurchases - monthPaid);
+    if (net > 0) {
+      usedLimit = roundCents(usedLimit + net);
+    } else if (net < 0) {
+      prepaidCredit = roundCents(prepaidCredit + Math.abs(net));
+    }
   }
 
-  const availableLimit = roundCents(card.limit - usedLimit);
+  const availableLimit = roundCents(card.limit - usedLimit + prepaidCredit);
   const utilizationPercent =
     card.limit > 0 ? Math.min(100, Math.round((usedLimit / card.limit) * 1000) / 10) : 0;
 
@@ -249,9 +261,98 @@ export function getCardMetrics(
     cardId: card.id,
     limit: card.limit,
     usedLimit,
+    prepaidCredit,
     availableLimit,
     utilizationPercent,
   };
+}
+
+/**
+ * Plans how an arbitrary partial/advance card payment (`amount`) will be applied across the card's
+ * unpaid invoices:
+ * - If `targetInvoiceMonth` is specified, applies the entire amount to that invoice (any excess becomes
+ *   prepaid credit on that invoice for upcoming purchases).
+ * - Otherwise, allocates chronologically (oldest unpaid invoice first) across all open invoices, and
+ *   puts any remaining excess as prepaid credit on the active billing cycle (`computeInvoiceMonth(paidAt, card)`).
+ */
+export function planCardAmortization(
+  card: CreditCard,
+  amount: number,
+  paidAt: string,
+  cardPurchases: CardPurchase[],
+  paidInvoices: PaidInvoice[],
+  referenceDate: string,
+  targetInvoiceMonth?: string,
+): CardAmortizationStep[] {
+  const cleanAmount = roundCents(amount);
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) return [];
+
+  if (targetInvoiceMonth) {
+    const summary = getCardInvoiceSummary(
+      card,
+      targetInvoiceMonth,
+      cardPurchases,
+      paidInvoices,
+      referenceDate,
+    );
+    const newRemaining = Math.max(0, roundCents(summary.total - cleanAmount));
+    return [
+      {
+        invoiceMonth: targetInvoiceMonth,
+        previousRemaining: summary.total,
+        appliedAmount: cleanAmount,
+        newRemaining,
+        isPrepaidCredit: cleanAmount > summary.total,
+      },
+    ];
+  }
+
+  const monthSet = new Set<string>();
+  for (const p of cardPurchases) {
+    if (p.cardId === card.id && /^\d{4}-\d{2}$/.test(p.invoiceMonth)) {
+      monthSet.add(p.invoiceMonth);
+    }
+  }
+
+  const sortedMonths = Array.from(monthSet).sort((a, b) => a.localeCompare(b));
+  const steps: CardAmortizationStep[] = [];
+  let left = cleanAmount;
+
+  for (const mk of sortedMonths) {
+    if (left <= 0) break;
+    const summary = getCardInvoiceSummary(card, mk, cardPurchases, paidInvoices, referenceDate);
+    if (summary.total <= 0) continue;
+
+    const take = roundCents(Math.min(left, summary.total));
+    steps.push({
+      invoiceMonth: mk,
+      previousRemaining: summary.total,
+      appliedAmount: take,
+      newRemaining: Math.max(0, roundCents(summary.total - take)),
+      isPrepaidCredit: false,
+    });
+    left = roundCents(left - take);
+  }
+
+  if (left > 0) {
+    const creditMonth = computeInvoiceMonth(paidAt, card);
+    const existingStep = steps.find((s) => s.invoiceMonth === creditMonth);
+    if (existingStep) {
+      existingStep.appliedAmount = roundCents(existingStep.appliedAmount + left);
+      existingStep.newRemaining = 0;
+      existingStep.isPrepaidCredit = true;
+    } else {
+      steps.push({
+        invoiceMonth: creditMonth,
+        previousRemaining: 0,
+        appliedAmount: left,
+        newRemaining: 0,
+        isPrepaidCredit: true,
+      });
+    }
+  }
+
+  return steps;
 }
 
 /**

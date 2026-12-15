@@ -15,6 +15,7 @@ import {
   getMonthLedgerRows,
   getMonthlyCashFlowSeries,
   getPriorUnpaidLedgerRows,
+  planCardAmortization,
 } from './finance';
 import type { AppState, CreditCard } from '../types/finance';
 
@@ -604,6 +605,123 @@ test('partial and advance card invoice payments carry forward only the remaining
   assert.equal(metricsFinal.usedLimit, 0);
   assert.equal(metricsFinal.availableLimit, 5000);
 });
+
+test('planCardAmortization frees limit immediately across future installments (R$ 150) and supports prepaid credit (R$ 19.90 Apple)', () => {
+  const state = makeBaseState();
+  const tightCard: CreditCard = {
+    ...nubankCard,
+    id: 'card-tight',
+    limit: 500,
+  };
+  state.cards = [tightCard];
+
+  // User owes R$ 500 split in 5x R$ 100 (Jan..May 2027) -> available limit is R$ 0
+  const purchases = createCardPurchaseSeries({
+    idPrefix: 'cp-500',
+    card: tightCard,
+    description: 'Compra Parcelada',
+    amount: 500,
+    purchaseDate: '2026-12-05',
+    categoryId: 'cat-educacao',
+    recurrenceMode: 'installment',
+    installments: 5,
+    amountIsTotal: true,
+  });
+  state.cardPurchases.push(...purchases);
+
+  const m0 = getCardMetrics(tightCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(m0.usedLimit, 500);
+  assert.equal(m0.availableLimit, 0);
+
+  // User amortizes R$ 150,00 directly on the card -> Jan (100) paid off + Feb (50) reduced to 50
+  const steps150 = planCardAmortization(
+    tightCard,
+    150,
+    '2026-12-14',
+    state.cardPurchases,
+    state.paidInvoices,
+    '2026-12-14',
+  );
+  assert.equal(steps150.length, 2);
+  assert.equal(steps150[0].invoiceMonth, '2027-01');
+  assert.equal(steps150[0].appliedAmount, 100);
+  assert.equal(steps150[0].newRemaining, 0);
+  assert.equal(steps150[1].invoiceMonth, '2027-02');
+  assert.equal(steps150[1].appliedAmount, 50);
+  assert.equal(steps150[1].newRemaining, 50);
+
+  for (const [idx, s] of steps150.entries()) {
+    state.paidInvoices.push({
+      id: `pi-amort-${idx}`,
+      cardId: tightCard.id,
+      invoiceMonth: s.invoiceMonth,
+      amount: s.appliedAmount,
+      paidAt: '2026-12-14',
+      accountId: 'acc-itau',
+      transactionId: 'tx-amort-150',
+    });
+  }
+
+  // Immediately frees R$ 150,00 of credit limit
+  const m1 = getCardMetrics(tightCard, state.cardPurchases, state.paidInvoices);
+  assert.equal(m1.usedLimit, 350);
+  assert.equal(m1.availableLimit, 150);
+
+  // Scenario 2: Card with R$ 0 used -> user prepays R$ 19,90 for an upcoming Apple charge
+  const emptyCardState = makeBaseState();
+  emptyCardState.cards = [tightCard];
+  const stepsApple = planCardAmortization(
+    tightCard,
+    19.9,
+    '2026-12-14',
+    emptyCardState.cardPurchases,
+    emptyCardState.paidInvoices,
+    '2026-12-14',
+  );
+  assert.equal(stepsApple.length, 1);
+  assert.equal(stepsApple[0].invoiceMonth, '2027-01');
+  assert.equal(stepsApple[0].appliedAmount, 19.9);
+  assert.equal(stepsApple[0].isPrepaidCredit, true);
+
+  emptyCardState.paidInvoices.push({
+    id: 'pi-apple',
+    cardId: tightCard.id,
+    invoiceMonth: '2027-01',
+    amount: 19.9,
+    paidAt: '2026-12-14',
+    accountId: 'acc-itau',
+    transactionId: 'tx-apple',
+  });
+
+  // Available limit includes the R$ 19,90 prepaid credit
+  const mPrepaid = getCardMetrics(tightCard, emptyCardState.cardPurchases, emptyCardState.paidInvoices);
+  assert.equal(mPrepaid.prepaidCredit, 19.9);
+  assert.equal(mPrepaid.availableLimit, 519.9);
+
+  // When Apple R$ 19,90 purchase lands in 2027-01, invoice is already covered (R$ 0 remaining)
+  emptyCardState.cardPurchases.push({
+    id: 'cp-apple',
+    cardId: tightCard.id,
+    description: 'Apple iCloud',
+    amount: 19.9,
+    totalPurchaseAmount: 19.9,
+    purchaseDate: '2026-12-14',
+    invoiceMonth: '2027-01',
+    categoryId: 'cat-educacao',
+    recurrenceMode: 'single',
+  });
+  const janApple = getCardInvoiceSummary(
+    tightCard,
+    '2027-01',
+    emptyCardState.cardPurchases,
+    emptyCardState.paidInvoices,
+    '2026-12-14',
+  );
+  assert.equal(janApple.total, 0);
+  assert.equal(janApple.prepaidCredit, 0);
+  assert.equal(janApple.status, 'paid');
+});
+
 
 
 
